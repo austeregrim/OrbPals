@@ -22,8 +22,11 @@ var state_names = [
 	"IDLE", "WANDER", "CHASE_CURSOR", "CHASE_ITEM", "EATING", 
 	"SLEEPING", "AGITATED", "SICK", "RETURNING TO DISPENSER", 
 	"EMERGING FROM DISPENSER", "RELIEVING SELF", "SELF DISPENSE",
-	"WINDOW SIT", "PLAY WITH PET", "DIGGING", "BEGGING"
+	"WINDOW SIT", "PLAY WITH PET", "DIGGING", "BEGGING",
+	"DANCING", "SEEKING ATTENTION"
 ]
+
+var bond_label: Label = null
 
 var is_undocked = false
 var is_dragging = false
@@ -55,6 +58,15 @@ func _ready():
 		tab_ear.connect("tab_clicked", self, "_on_tab_ear_clicked")
 		if tab_ear.has_method("_update_icon_and_text"):
 			tab_ear.call("_update_icon_and_text")
+
+	if vbox and not vbox.has_node("BondLabel"):
+		bond_label = Label.new()
+		bond_label.name = "BondLabel"
+		bond_label.align = Label.ALIGN_CENTER
+		bond_label.autowrap = true
+		bond_label.add_color_override("font_color", Color(1.0, 0.72, 0.88, 1.0))
+		bond_label.text = "Bond: Solo Explorer"
+		vbox.add_child(bond_label)
 
 func toggle_undock():
 	is_undocked = not is_undocked
@@ -146,6 +158,7 @@ func _process(_delta):
 			toilet_bar.value = selected_pet.stats.toilet
 			wellness_bar.value = selected_pet.stats.wellness
 			agitation_label.text = "Agitation: %.1f%% | Learning: %d%%" % [selected_pet.stats.agitation, int(selected_pet.stats.knows_food_button * 100)]
+			_update_bond_label(selected_pet, valid_pets, main)
 	else:
 		prev_pet_btn.disabled = true
 		next_pet_btn.disabled = true
@@ -159,6 +172,42 @@ func _process(_delta):
 		toilet_bar.value = 100
 		wellness_bar.value = 100
 		agitation_label.text = "Agitation: 0.0% | Learning: 0%"
+		if bond_label:
+			bond_label.text = "Bond: --"
+
+func _update_bond_label(selected_pet, valid_pets: Array, main):
+	if not bond_label:
+		return
+	var rm = main.get("relationship_manager") if main else null
+	if not is_instance_valid(rm) or not rm.has_method("get_relationship"):
+		bond_label.text = "Bond: Solo Explorer"
+		return
+	var best_other = null
+	var best_score = -1.0
+	var best_status = ""
+	var roster = main.get("pet_roster") if main else []
+	var seen_ids = {}
+	for p in valid_pets:
+		if is_instance_valid(p) and p != selected_pet and p.pet_id != "":
+			seen_ids[p.pet_id] = p.pet_name
+	if roster != null:
+		for entry in roster:
+			var eid = entry.get("pet_id", "")
+			if eid != "" and eid != selected_pet.pet_id and not seen_ids.has(eid):
+				seen_ids[eid] = entry.get("pet_name", eid)
+	for other_id in seen_ids.keys():
+		var rel = rm.call("get_relationship", selected_pet.pet_id, other_id)
+		var f = float(rel.get("friendship", 50.0))
+		var r = float(rel.get("romance", 0.0))
+		var score = max(f, r)
+		if score > best_score and (f != 50.0 or r > 0.0):
+			best_score = score
+			best_other = seen_ids[other_id]
+			best_status = rm.call("get_status_text", selected_pet.pet_id, other_id)
+	if best_other != null:
+		bond_label.text = "Bond: %s with %s (%d%%)" % [best_status, best_other, int(best_score)]
+	else:
+		bond_label.text = "Bond: Solo Explorer"
 
 func get_panel_rect() -> Rect2:
 	return $Panel.get_global_rect()
