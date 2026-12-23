@@ -134,13 +134,13 @@ func _build_letters():
 	]
 
 	var defs = [
-		{"char": "O", "base_color": Color("ab47bc"), "x": -244.0, "rest_y": 0.0, "rest_rot": -0.04, "shadow_rx": 44.0, "puffs": o_puffs, "is_orb_hero": true},
-		{"char": "r", "base_color": Color("26c6da"), "x": -156.0, "rest_y": 0.0, "rest_rot": 0.03,  "shadow_rx": 24.0, "puffs": r_puffs, "is_orb_hero": false},
-		{"char": "b", "base_color": Color("66bb6a"), "x": -80.0,  "rest_y": 0.0, "rest_rot": -0.02, "shadow_rx": 30.0, "puffs": b_puffs, "is_orb_hero": false},
-		{"char": "P", "base_color": Color("ff4081"), "x": 16.0,   "rest_y": 0.0, "rest_rot": 0.025, "shadow_rx": 30.0, "puffs": p_puffs, "is_orb_hero": false},
-		{"char": "a", "base_color": Color("ffca28"), "x": 100.0,  "rest_y": 0.0, "rest_rot": -0.03, "shadow_rx": 29.0, "puffs": a_puffs, "is_orb_hero": false},
-		{"char": "l", "base_color": Color("29b6f6"), "x": 166.0,  "rest_y": 0.0, "rest_rot": 0.035, "shadow_rx": 18.0, "puffs": l_puffs, "is_orb_hero": false},
-		{"char": "s", "base_color": Color("ff7043"), "x": 228.0,  "rest_y": 0.0, "rest_rot": -0.03, "shadow_rx": 28.0, "puffs": s_puffs, "is_orb_hero": false}
+		{"char": "O", "base_color": Color("ab47bc"), "x": -178.0, "rest_y": 0.0, "rest_rot": -0.04, "shadow_rx": 38.0, "puffs": o_puffs, "is_orb_hero": true},
+		{"char": "r", "base_color": Color("26c6da"), "x": -100.0, "rest_y": 0.0, "rest_rot": 0.03,  "shadow_rx": 20.0, "puffs": r_puffs, "is_orb_hero": false},
+		{"char": "b", "base_color": Color("66bb6a"), "x": -34.0,  "rest_y": 0.0, "rest_rot": -0.02, "shadow_rx": 25.0, "puffs": b_puffs, "is_orb_hero": false},
+		{"char": "P", "base_color": Color("ff4081"), "x": 36.0,   "rest_y": 0.0, "rest_rot": 0.025, "shadow_rx": 25.0, "puffs": p_puffs, "is_orb_hero": false},
+		{"char": "a", "base_color": Color("ffca28"), "x": 99.0,   "rest_y": 0.0, "rest_rot": -0.03, "shadow_rx": 25.0, "puffs": a_puffs, "is_orb_hero": false},
+		{"char": "l", "base_color": Color("29b6f6"), "x": 150.0,  "rest_y": 0.0, "rest_rot": 0.035, "shadow_rx": 15.0, "puffs": l_puffs, "is_orb_hero": false},
+		{"char": "s", "base_color": Color("ff7043"), "x": 199.0,  "rest_y": 0.0, "rest_rot": -0.03, "shadow_rx": 23.0, "puffs": s_puffs, "is_orb_hero": false}
 	]
 
 	var rng = RandomNumberGenerator.new()
@@ -199,16 +199,16 @@ func _build_letters():
 func _build_sparkles():
 	_sparkles.clear()
 	_sparkles = [
-		{"origin": Vector2(-304, -84), "dir": Vector2(-24, -18), "size": 9.5,  "color": Color("ffca28"), "kind": "star", "phase": 0.2},
-		{"origin": Vector2(-286, -12), "dir": Vector2(-20, 6),   "size": 5.8,  "color": Color("ff80ab"), "kind": "dot",  "phase": 1.1},
-		{"origin": Vector2(-194, -98), "dir": Vector2(-6, -20),  "size": 6.8,  "color": Color("80deea"), "kind": "star", "phase": 2.0},
-		{"origin": Vector2(-120, -104),"dir": Vector2(4, -20),   "size": 5.2,  "color": Color("a5d6a7"), "kind": "dot",  "phase": 0.7},
-		{"origin": Vector2(-28, -102), "dir": Vector2(0, -18),   "size": 8.8,  "color": Color("ff4081"), "kind": "star", "phase": 1.8},
-		{"origin": Vector2(64, -106),  "dir": Vector2(10, -20),  "size": 5.6,  "color": Color("29b6f6"), "kind": "dot",  "phase": 2.6},
-		{"origin": Vector2(142, -102), "dir": Vector2(14, -18),  "size": 8.2,  "color": Color("ffca28"), "kind": "star", "phase": 0.5},
-		{"origin": Vector2(210, -96),  "dir": Vector2(18, -14),  "size": 5.5,  "color": Color("ce93d8"), "kind": "dot",  "phase": 1.5},
-		{"origin": Vector2(274, -76),  "dir": Vector2(24, -16),  "size": 9.2,  "color": Color("ff7043"), "kind": "star", "phase": 2.4},
-		{"origin": Vector2(270, -14),  "dir": Vector2(22, 6),    "size": 6.2,  "color": Color("66bb6a"), "kind": "dot",  "phase": 0.9}
+		{"origin": Vector2(-238, -84), "dir": Vector2(-22, -16), "size": 9.5,  "color": Color("ffca28"), "kind": "star", "phase": 0.2},
+		{"origin": Vector2(-224, -12), "dir": Vector2(-18, 6),   "size": 5.8,  "color": Color("ff80ab"), "kind": "dot",  "phase": 1.1},
+		{"origin": Vector2(-148, -98), "dir": Vector2(-6, -18),  "size": 6.8,  "color": Color("80deea"), "kind": "star", "phase": 2.0},
+		{"origin": Vector2(-84, -104), "dir": Vector2(2, -18),   "size": 5.2,  "color": Color("a5d6a7"), "kind": "dot",  "phase": 0.7},
+		{"origin": Vector2(-4, -102),  "dir": Vector2(0, -16),   "size": 8.8,  "color": Color("ff4081"), "kind": "star", "phase": 1.8},
+		{"origin": Vector2(72, -106),  "dir": Vector2(8, -18),   "size": 5.6,  "color": Color("29b6f6"), "kind": "dot",  "phase": 2.6},
+		{"origin": Vector2(138, -102), "dir": Vector2(12, -16),  "size": 8.2,  "color": Color("ffca28"), "kind": "star", "phase": 0.5},
+		{"origin": Vector2(190, -96),  "dir": Vector2(16, -14),  "size": 5.5,  "color": Color("ce93d8"), "kind": "dot",  "phase": 1.5},
+		{"origin": Vector2(242, -76),  "dir": Vector2(22, -14),  "size": 9.2,  "color": Color("ff7043"), "kind": "star", "phase": 2.4},
+		{"origin": Vector2(236, -14),  "dir": Vector2(20, 6),    "size": 6.2,  "color": Color("66bb6a"), "kind": "dot",  "phase": 0.9}
 	]
 
 func _draw():

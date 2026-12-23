@@ -46,7 +46,7 @@ func _update_layout():
 			target_screen_vp_w = screen_size.x * ratio.x
 
 	var desired_width = min(target_screen_vp_w * 0.78, 720.0)
-	var logo_scale = clamp(desired_width / 620.0, 0.42, 1.15)
+	var logo_scale = clamp(desired_width / 500.0, 0.45, 1.25)
 	logo.scale = Vector2(logo_scale, logo_scale)
 	# Baseline is y = 0 and letter centers sit around y = -48
 	logo.position = center_vp + Vector2(0.0, 48.0 * logo_scale)
