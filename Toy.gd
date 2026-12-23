@@ -25,6 +25,14 @@ var current_track: int = 0 # 0 = OFF, 1..5 = Tracks
 var recent_smack_times: Array = []
 var is_broken: bool = false
 var beat_anim_timer: float = 0.0
+var repair_tap_count: int = 0
+
+# Juice & gesture timers
+var squeak_anim_timer: float = 0.0
+var chew_wiggle_timer: float = 0.0
+var press_pos: Vector2 = Vector2.ZERO
+var press_time: float = 0.0
+var was_dragged: bool = false
 
 var track_names = [
 	"OFF",
@@ -101,15 +109,23 @@ func _physics_process(delta):
 			
 	if toy_type == "boombox" and current_track > 0 and not is_broken:
 		beat_anim_timer += delta * 6.0
+	if squeak_anim_timer > 0.0:
+		squeak_anim_timer = max(0.0, squeak_anim_timer - delta)
+	if chew_wiggle_timer > 0.0:
+		chew_wiggle_timer = max(0.0, chew_wiggle_timer - delta)
 		
 	scale = Vector2.ONE
 	if is_dragging:
-		var mouse_pos = get_global_mouse_position()
+		var mouse_pos = prev_mouse_pos if prev_mouse_pos != Vector2.ZERO else get_global_mouse_position()
 		var is_mobile = (OS.get_name() == "Android" or OS.has_feature("mobile"))
 		var edge_margin = 35.0 if is_mobile else 20.0
 		var vp_size = get_viewport().get_visible_rect().size if get_viewport() else OS.window_size
+		var main_drag = get_parent()
+		var floor_limit = vp_size.y - edge_margin
+		if main_drag and main_drag.has_method("get_play_area_bottom"):
+			floor_limit = main_drag.call("get_play_area_bottom") - edge_margin
 		mouse_pos.x = clamp(mouse_pos.x, edge_margin, vp_size.x - edge_margin)
-		mouse_pos.y = clamp(mouse_pos.y, edge_margin, vp_size.y - edge_margin)
+		mouse_pos.y = clamp(mouse_pos.y, edge_margin, floor_limit)
 		global_position = mouse_pos
 		velocity = Vector2.ZERO
 		
@@ -134,8 +150,10 @@ func _physics_process(delta):
 			var is_mobile = (OS.get_name() == "Android" or OS.has_feature("mobile"))
 			var margin_y = 35.0 if is_mobile else radius
 			var margin_x = 25.0 if is_mobile else radius
-			
+			var main_bounds = get_parent()
 			var floor_y = vp_size.y - margin_y
+			if main_bounds and main_bounds.has_method("get_play_area_bottom"):
+				floor_y = main_bounds.call("get_play_area_bottom") - margin_y
 			if global_position.y >= floor_y:
 				if abs(velocity.y) > 50.0: play_bounce_sfx = true
 				global_position.y = floor_y
@@ -214,6 +232,10 @@ func _physics_process(delta):
 			var vp_size = get_viewport().get_visible_rect().size if get_viewport() else OS.window_size
 			var is_mobile = (OS.get_name() == "Android" or OS.has_feature("mobile"))
 			var margin = 35.0 if is_mobile else max(radius, 25.0)
+			var main_other = get_parent()
+			var floor_limit = vp_size.y - margin
+			if main_other and main_other.has_method("get_play_area_bottom"):
+				floor_limit = main_other.call("get_play_area_bottom") - margin
 			
 			if global_position.x < margin:
 				global_position.x = margin
@@ -225,24 +247,34 @@ func _physics_process(delta):
 			if global_position.y < margin:
 				global_position.y = margin
 				velocity.y = 0.0
-			elif global_position.y > vp_size.y - margin:
-				global_position.y = vp_size.y - margin
+			elif global_position.y > floor_limit:
+				global_position.y = floor_limit
 				velocity.y = 0.0
 
 	update()
 
 
 func _input(event):
+	if event is InputEventMouseButton and event.device == -1:
+		return
+
 	var touch_pos = Vector2.ZERO
 	var is_press = false
 	var is_release = false
 	var is_right_click = false
+	var now = OS.get_ticks_msec() * 0.001
 
 	if event is InputEventMouseButton:
 		touch_pos = event.global_position
 		is_press = event.pressed
 		is_release = not event.pressed
 		is_right_click = (event.button_index == BUTTON_RIGHT)
+	elif event is InputEventMouseMotion and is_dragging:
+		touch_pos = event.global_position
+		prev_mouse_pos = touch_pos
+		if touch_pos.distance_to(press_pos) > 14.0:
+			was_dragged = true
+		return
 	elif event is InputEventScreenTouch:
 		touch_pos = event.position
 		is_press = event.pressed
@@ -251,6 +283,8 @@ func _input(event):
 		touch_pos = event.position
 		drag_positions.append(touch_pos)
 		prev_mouse_pos = touch_pos
+		if touch_pos.distance_to(press_pos) > 14.0:
+			was_dragged = true
 		return
 
 	if is_press:
@@ -265,9 +299,10 @@ func _input(event):
 				menu.call("setup", self)
 				get_tree().set_input_as_handled()
 			else:
-				if toy_type == "boombox":
-					smack_boombox()
 				is_dragging = true
+				press_pos = touch_pos
+				press_time = now
+				was_dragged = false
 				drag_positions.clear()
 				drag_positions.append(touch_pos)
 				prev_mouse_pos = touch_pos
@@ -282,6 +317,13 @@ func _input(event):
 				main.call("remove_item", self)
 			get_tree().set_input_as_handled()
 			return
+
+		# Boombox tap vs drag: only cycle track on a short tap, never when dragging!
+		if toy_type == "boombox" and not was_dragged and (now - press_time) < 0.35:
+			smack_boombox()
+			drag_history.clear()
+			get_tree().set_input_as_handled()
+			return
 			
 		if drag_history.size() >= 2:
 			var oldest = drag_history[0]
@@ -292,9 +334,10 @@ func _input(event):
 				velocity = toss_vel * 1.15
 				velocity = velocity.clamped(1200.0)
 				
-				for pet in get_parent().get_children():
-					if is_instance_valid(pet) and pet.has_method("on_toy_thrown"):
-						pet.call("on_toy_thrown", self)
+				if main and ("active_pets" in main):
+					for pet in main.active_pets:
+						if is_instance_valid(pet) and pet.has_method("on_toy_thrown"):
+							pet.call("on_toy_thrown", self)
 		drag_history.clear()
 		get_tree().set_input_as_handled()
 
@@ -304,7 +347,8 @@ func chew_toy(amount: float):
 	if toy_type != "chew":
 		return
 	durability -= amount
-	if AudioManager and randf() < 0.25:
+	chew_wiggle_timer = 0.25
+	if AudioManager and randf() < 0.35:
 		AudioManager.play_chew()
 	if durability <= 0.0:
 		break_toy()
@@ -318,26 +362,39 @@ func break_toy():
 	else:
 		queue_free()
 
-# Ball Popping mechanic
+# Ball Squeak Burst (cozy replacement for permanently popping kid's ball)
+func play_squeak_burst():
+	if toy_type != "ball":
+		return
+	squeak_anim_timer = 0.35
+	if AudioManager:
+		AudioManager.play_ball_bounce(1.35)
+
 func check_ball_pop_chance():
 	if toy_type != "ball":
 		return
-	# 0.6% chance to pop when played with by pet
-	if randf() < 0.006:
-		if AudioManager:
-			AudioManager.play_ball_pop()
-		var main = get_parent()
-		if main and main.has_method("remove_item"):
-			main.call("remove_item", self)
-		else:
-			queue_free()
+	if randf() < 0.04:
+		play_squeak_burst()
+
+func repair_boombox():
+	if toy_type != "boombox":
+		return
+	is_broken = false
+	repair_tap_count = 0
+	recent_smack_times.clear()
+	if AudioManager:
+		AudioManager.play_button_beep()
 
 # Boombox Smack mechanics
 func smack_boombox():
 	if toy_type != "boombox":
 		return
 	if is_broken:
-		if AudioManager: AudioManager.play_boombox_hit()
+		repair_tap_count += 1
+		if AudioManager:
+			AudioManager.play_boombox_hit()
+		if repair_tap_count >= 3:
+			repair_boombox()
 		return
 		
 	var now = OS.get_ticks_msec() * 0.001
@@ -355,6 +412,7 @@ func smack_boombox():
 
 	if recent_smack_times.size() >= 4:
 		is_broken = true
+		repair_tap_count = 0
 		current_track = 0
 		if AudioManager:
 			AudioManager.stop_music()
@@ -412,22 +470,27 @@ func _draw_ball():
 		draw_colored_polygon(points, color)
 		
 	draw_circle(Vector2.ZERO, radius * 0.25, Color(1, 1, 1))
+	if squeak_anim_timer > 0.0:
+		var prog = 1.0 - (squeak_anim_timer / 0.35)
+		var ring_r = radius * (1.1 + prog * 1.1)
+		draw_arc(Vector2.ZERO, ring_r, 0, 2 * PI, 20, Color(1.0, 0.95, 0.4, 1.0 - prog), 2.5)
 
 func _draw_chew_toy():
-	# Bone / Chew toy shape with degradation display
-	var chew_ratio = durability / max_durability
+	# Bone / Chew toy shape with degradation display & wiggle when gnawed
+	var chew_ratio = clamp(durability / max_durability, 0.0, 1.0)
 	var c_col = Color("ff7043").linear_interpolate(Color("8d6e63"), 1.0 - chew_ratio)
+	var wiggle = Vector2(sin(chew_wiggle_timer * 60.0) * 3.0, 0.0) if chew_wiggle_timer > 0.0 else Vector2.ZERO
 	
 	# Draw bone knobs
 	var r = radius * (0.8 + 0.2 * chew_ratio)
-	draw_circle(Vector2(-r * 0.6, -r * 0.4), r * 0.45, c_col)
-	draw_circle(Vector2(-r * 0.6, r * 0.4), r * 0.45, c_col)
-	draw_circle(Vector2(r * 0.6, -r * 0.4), r * 0.45, c_col)
-	draw_circle(Vector2(r * 0.6, r * 0.4), r * 0.45, c_col)
+	draw_circle(wiggle + Vector2(-r * 0.6, -r * 0.4), r * 0.45, c_col)
+	draw_circle(wiggle + Vector2(-r * 0.6, r * 0.4), r * 0.45, c_col)
+	draw_circle(wiggle + Vector2(r * 0.6, -r * 0.4), r * 0.45, c_col)
+	draw_circle(wiggle + Vector2(r * 0.6, r * 0.4), r * 0.45, c_col)
 	
 	# Central bone bar
-	draw_rect(Rect2(-r * 0.6, -r * 0.35, r * 1.2, r * 0.7), c_col)
-	draw_rect(Rect2(-r * 0.6, -r * 0.35, r * 1.2, r * 0.7), Color.black, false, 1.5)
+	draw_rect(Rect2(wiggle + Vector2(-r * 0.6, -r * 0.35), Vector2(r * 1.2, r * 0.7)), c_col)
+	draw_rect(Rect2(wiggle + Vector2(-r * 0.6, -r * 0.35), Vector2(r * 1.2, r * 0.7)), Color.black, false, 1.5)
 
 func _draw_stuffed_animal():
 	# Teddy bear stuffed animal shape

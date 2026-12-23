@@ -21,7 +21,7 @@ var drag_history: Array = []
 func _physics_process(delta):
 	scale = Vector2.ONE
 	if is_dragging:
-		var mouse_pos = get_global_mouse_position()
+		var mouse_pos = prev_mouse_pos if prev_mouse_pos != Vector2.ZERO else get_global_mouse_position()
 		global_position = mouse_pos
 		velocity = Vector2.ZERO
 		
@@ -39,8 +39,10 @@ func _physics_process(delta):
 		var vp_size = OS.window_size
 		if get_viewport():
 			vp_size = get_viewport().get_visible_rect().size
-			
+		var main_node = get_parent()
 		var floor_y = vp_size.y - radius
+		if main_node and main_node.has_method("get_play_area_bottom"):
+			floor_y = main_node.call("get_play_area_bottom") - radius
 		if global_position.y >= floor_y:
 			global_position.y = floor_y
 			velocity.y = -velocity.y * bounce
@@ -66,7 +68,9 @@ func _clean_messes_in_radius():
 		if is_instance_valid(item) and item != self:
 			var d = item.global_position.distance_to(global_position)
 			if d <= clean_radius:
-				if item.has_method("clean_up"):
+				if item.has_method("repair_boombox") and item.get("is_broken") == true:
+					item.call("repair_boombox")
+				elif item.has_method("clean_up"):
 					item.call("clean_up")
 					items_to_remove.append(item)
 				elif "is_poop" in item or item.name.begins_with("Poop"):
@@ -75,12 +79,21 @@ func _clean_messes_in_radius():
 	for item in items_to_remove:
 		if AudioManager:
 			AudioManager.play_mop_sweep()
+		var cleaned_pos = item.global_position if is_instance_valid(item) else global_position
 		main.active_items.erase(item)
 		if is_instance_valid(item):
 			item.queue_free()
+		if "active_pets" in main:
+			for p in main.active_pets:
+				if is_instance_valid(p) and p.has_method("on_mess_cleaned"):
+					if p.global_position.distance_to(cleaned_pos) < 320.0:
+						p.call("on_mess_cleaned")
 
 
 func _input(event):
+	if event is InputEventMouseButton and event.device == -1:
+		return
+
 	var touch_pos = Vector2.ZERO
 	var is_press = false
 	var is_release = false
@@ -91,6 +104,9 @@ func _input(event):
 		is_press = event.pressed
 		is_release = not event.pressed
 		is_right_click = (event.button_index == BUTTON_RIGHT)
+	elif event is InputEventMouseMotion and is_dragging:
+		prev_mouse_pos = event.global_position
+		return
 	elif event is InputEventScreenTouch:
 		touch_pos = event.position
 		is_press = event.pressed
@@ -102,7 +118,8 @@ func _input(event):
 		return
 
 	if is_press:
-		var grab_radius = radius * 1.8
+		var is_mobile = (OS.get_name() == "Android" or OS.has_feature("mobile"))
+		var grab_radius = max(radius * 2.4, 48.0) if is_mobile else radius * 1.8
 		var dist = touch_pos.distance_to(global_position)
 		if dist <= grab_radius:
 			if is_right_click:
