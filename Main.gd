@@ -10,14 +10,17 @@ var SettingsWindowScene = preload("res://SettingsWindow.tscn")
 var GeneticBuilderWindowScene = preload("res://GeneticBuilderWindow.tscn")
 var InventoryWindowScene = preload("res://InventoryWindow.tscn")
 var NeedsPanelScene = preload("res://NeedsPanel.tscn")
+var SplashScreenScene = preload("res://SplashScreen.tscn")
 
 var DesktopWindowManagerScene = preload("res://DesktopWindowManager.gd")
 var RelationshipManagerScene = preload("res://RelationshipManager.gd")
+var TouchDockScene = preload("res://TouchDock.gd")
 
 var active_pets = [] # Array of active Pet instances on desktop
 var debug_panel = null
 var dispenser_device = null
 var trash_can = null
+var touch_dock = null
 var active_items = []
 var settings_window = null
 var genetic_builder_window = null
@@ -46,10 +49,11 @@ var is_pointer_holding: bool = false
 var pointer_hold_start_time: float = 0.0
 var pointer_hold_pos: Vector2 = Vector2.ZERO
 var autosave_timer: float = 0.0
+var _startup_complete: bool = false
 
 func _ready():
 	# Check Android platform
-	if OS.get_name() == "Android":
+	if is_mobile_platform():
 		Settings.play_pen_mode = true
 
 	desktop_window_manager = DesktopWindowManagerScene.new()
@@ -63,14 +67,18 @@ func _ready():
 	_raise_window_to_foreground_on_start()
 
 func _raise_window_to_foreground_on_start():
-	if OS.get_name() != "Android":
+	if not is_mobile_platform():
 		OS.set_window_always_on_top(true)
 		OS.move_window_to_foreground()
-		yield(get_tree().create_timer(0.4), "timeout")
+
+	var splash = SplashScreenScene.instance()
+	add_child(splash)
+	yield(splash, "splash_finished")
+
+	if not is_mobile_platform():
 		OS.set_window_always_on_top(false)
 
-
-	# Instantiate panels upfront
+	# Instantiate panels after splash completes
 	_init_drawer_panels()
 
 	# Load saved inventory (or seed starter kit)
@@ -90,6 +98,55 @@ func _raise_window_to_foreground_on_start():
 	
 	if Settings.has_signal("theme_color_changed"):
 		Settings.connect("theme_color_changed", self, "_on_theme_color_changed")
+
+	call_deferred("_reposition_all_side_panels", false)
+	_startup_complete = true
+
+func is_mobile_platform() -> bool:
+	return OS.get_name() == "Android" or OS.has_feature("mobile")
+
+func is_touch_layout() -> bool:
+	if is_mobile_platform():
+		return true
+	var vp = get_viewport_rect().size
+	if Settings.play_pen_mode and vp.x < vp.y and vp.x < 700.0:
+		return true
+	return false
+
+func get_ui_scale() -> float:
+	if is_touch_layout():
+		return 1.0
+	var mode = Settings.ui_scale_mode if ("ui_scale_mode" in Settings) else "auto"
+	if mode == "auto":
+		var dpi = OS.get_screen_dpi()
+		if dpi <= 0:
+			dpi = 96
+		return clamp(float(dpi) / 96.0, 1.0, 2.0)
+	var clean = mode.replace("%", "")
+	var pct = clean.to_float()
+	if pct <= 0.0:
+		return 1.0
+	return clamp(pct / 100.0, 1.0, 2.0)
+
+func get_safe_bottom_inset() -> float:
+	if not is_mobile_platform():
+		return 0.0
+	var win_size = OS.window_size
+	if win_size.y <= 0.0:
+		return 0.0
+	var safe = OS.get_window_safe_area()
+	if safe.size.y <= 0.0:
+		return 0.0
+	var raw_bottom = max(0.0, win_size.y - (safe.position.y + safe.size.y))
+	var vp_size = get_viewport_rect().size
+	var scale_y = vp_size.y / win_size.y if win_size.y > 0.0 else 1.0
+	return raw_bottom * scale_y
+
+func get_play_area_bottom() -> float:
+	var vp = get_viewport_rect().size
+	if is_touch_layout() and is_instance_valid(touch_dock):
+		return max(160.0, vp.y - touch_dock.get_dock_height() - get_safe_bottom_inset() - 8.0)
+	return vp.y
 
 func _notification(what):
 	if what == NOTIFICATION_WM_QUIT_REQUEST or what == NOTIFICATION_WM_GO_BACK_REQUEST or what == MainLoop.NOTIFICATION_APP_PAUSED or what == NOTIFICATION_WM_FOCUS_OUT:
@@ -155,6 +212,12 @@ func _init_drawer_panels():
 			if not p.is_connected("tab_clicked", self, "toggle_drawer_panel"):
 				p.connect("tab_clicked", self, "toggle_drawer_panel")
 
+	# Instantiate bottom TouchDock for mobile / portrait touch layout
+	touch_dock = TouchDockScene.new()
+	touch_dock.name = "TouchDock"
+	add_child(touch_dock)
+	touch_dock.connect("tab_selected", self, "toggle_drawer_panel")
+
 	_reposition_all_side_panels(false)
 
 func _on_debug_unlocked():
@@ -169,20 +232,92 @@ func _reposition_all_side_panels(animated: bool = false):
 		return
 
 	var pref_sizes = {
-		"dispenser": Vector2(330, 240),
-		"needs": Vector2(260, 230),
+		"dispenser": Vector2(330, 320),
+		"needs": Vector2(260, 260),
 		"genetics": Vector2(460, 540),
 		"inventory": Vector2(360, 360),
-		"settings": Vector2(340, 390),
-		"debug": Vector2(340, 360)
+		"settings": Vector2(340, 440),
+		"debug": Vector2(340, 380)
 	}
 
-	var total_tabs = side_panels_order.size()
-	var top_start_y = 30.0
-	var tab_height = 44.0
-	var tab_spacing = 6.0
+	var touch_mode = is_touch_layout()
+	var ui_scale = get_ui_scale()
+	var safe_bottom = get_safe_bottom_inset()
 
-	var max_allowed_w = max(200.0, vp.x - 50.0)
+	if touch_mode:
+		# Show TouchDock, hide side PanelTabEars & undock buttons
+		if is_instance_valid(touch_dock):
+			touch_dock.visible = true
+			touch_dock.set_debug_visible(Settings.debug_unlocked)
+			touch_dock.layout_for_viewport(vp, safe_bottom)
+			touch_dock.set_active_tabs(active_open_tabs)
+			touch_dock.raise()
+
+		var dock_h = touch_dock.get_dock_height() if is_instance_valid(touch_dock) else 76.0
+		var available_h = max(180.0, vp.y - dock_h - safe_bottom - 20.0)
+		var sheet_w = min(vp.x - 16.0, 460.0)
+
+		for entry in side_panels_order:
+			var tab_id = entry["id"]
+			var panel = entry["panel"]
+			if not is_instance_valid(panel):
+				continue
+
+			if "tab_ear" in panel and is_instance_valid(panel.tab_ear):
+				panel.tab_ear.visible = false
+			if "undock_btn" in panel and is_instance_valid(panel.undock_btn):
+				panel.undock_btn.visible = false
+			if "is_undocked" in panel and panel.is_undocked:
+				panel.is_undocked = false
+
+			if tab_id == "debug" and not Settings.debug_unlocked:
+				panel.visible = false
+				continue
+
+			var pref = pref_sizes.get(tab_id, Vector2(320, 320))
+			var panel_h = min(pref.y * 1.15, available_h * 0.68)
+			panel_h = max(panel_h, 200.0)
+			panel_h = min(panel_h, available_h)
+
+			panel.rect_min_size = Vector2.ZERO
+			panel.rect_size = Vector2(sheet_w, panel_h)
+
+			var is_open = is_tab_open(tab_id)
+			var target_x = (vp.x - sheet_w) * 0.5
+			var open_y = vp.y - dock_h - safe_bottom - 14.0 - panel_h
+			var closed_y = vp.y + 24.0
+			var target_pos = Vector2(target_x, open_y if is_open else closed_y)
+
+			if is_open:
+				panel.visible = true
+				panel.raise()
+				if animated:
+					var t = create_tween()
+					if t:
+						t.tween_property(panel, "rect_global_position", target_pos, 0.20).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+					else:
+						panel.rect_global_position = target_pos
+				else:
+					panel.rect_global_position = target_pos
+			else:
+				panel.rect_global_position = target_pos
+				panel.visible = false
+
+		if is_instance_valid(touch_dock):
+			touch_dock.raise()
+		return
+
+	# --- Desktop side-tabs mode ---
+	if is_instance_valid(touch_dock):
+		touch_dock.visible = false
+
+	var total_tabs = side_panels_order.size()
+	var top_start_y = round(30.0 * ui_scale)
+	var tab_w = round(50.0 * ui_scale)
+	var tab_h = round(44.0 * ui_scale)
+	var tab_spacing = round(6.0 * ui_scale)
+
+	var max_allowed_w = max(200.0, vp.x - tab_w - 20.0)
 	var right_idx = 0
 
 	for i in range(total_tabs):
@@ -195,7 +330,7 @@ func _reposition_all_side_panels(animated: bool = false):
 
 		panel.raise()
 
-		var pref = pref_sizes.get(tab_id, Vector2(300, 300))
+		var pref = pref_sizes.get(tab_id, Vector2(300, 300)) * ui_scale
 		var panel_w = min(pref.x, max_allowed_w)
 		var is_open = is_tab_open(tab_id)
 
@@ -208,7 +343,7 @@ func _reposition_all_side_panels(animated: bool = false):
 			target_x = 0.0 if is_open else -panel_w
 		else:
 			# RIGHT SIDE PANELS
-			tab_y = top_start_y + right_idx * (tab_height + tab_spacing)
+			tab_y = top_start_y + right_idx * (tab_h + tab_spacing)
 			right_idx += 1
 			target_x = vp.x - panel_w if is_open else vp.x
 
@@ -218,6 +353,7 @@ func _reposition_all_side_panels(animated: bool = false):
 			target_y = max(10.0, vp.y - pref.y - 10.0)
 			panel_h = min(pref.y, max(150.0, vp.y - target_y - 10.0))
 
+		panel.rect_min_size = Vector2.ZERO
 		panel.rect_size = Vector2(panel_w, panel_h)
 		var target_pos = Vector2(target_x, target_y)
 
@@ -227,9 +363,22 @@ func _reposition_all_side_panels(animated: bool = false):
 		else:
 			panel.visible = true
 
-		# Update active styling on tab ear
+		# Show & scale tab ear on desktop
 		if "tab_ear" in panel and is_instance_valid(panel.tab_ear):
+			panel.tab_ear.visible = panel.visible
+			panel.tab_ear.rect_min_size = Vector2(tab_w, tab_h)
+			panel.tab_ear.margin_top = 0.0
+			panel.tab_ear.margin_bottom = tab_h
+			if tab_id == "debug":
+				panel.tab_ear.margin_left = panel_w
+				panel.tab_ear.margin_right = panel_w + tab_w
+			else:
+				panel.tab_ear.margin_left = -tab_w
+				panel.tab_ear.margin_right = 0.0
 			panel.tab_ear.set_active(is_open)
+
+		if "undock_btn" in panel and is_instance_valid(panel.undock_btn):
+			panel.undock_btn.visible = true
 
 		# If panel is open and currently undocked, keep its custom undocked position!
 		if is_open and ("is_undocked" in panel) and panel.is_undocked:
@@ -276,9 +425,18 @@ func toggle_drawer_panel(tab_name: String):
 			if panel.has_method("_update_undock_button_ui"):
 				panel.call("_update_undock_button_ui")
 		active_open_tabs[tab_name] = false
+		if tab_name == "dispenser" and panel.has_method("set_manage_mode"):
+			panel.call("set_manage_mode", false)
 	else:
-		# Open panel without closing other open panels!
+		# On touch layout, keep only a single bottom sheet open at a time
+		if is_touch_layout():
+			for open_id in active_open_tabs.keys():
+				if open_id != tab_name and active_open_tabs[open_id]:
+					active_open_tabs[open_id] = false
+					if open_id == "dispenser" and is_instance_valid(dispenser_device) and dispenser_device.has_method("set_manage_mode"):
+						dispenser_device.call("set_manage_mode", false)
 		active_open_tabs[tab_name] = true
+		panel.visible = true
 		panel.raise()
 		if tab_name == "inventory" and panel.has_method("refresh"):
 			panel.call("refresh")
@@ -286,6 +444,8 @@ func toggle_drawer_panel(tab_name: String):
 			panel.call("setup_ui")
 		elif tab_name == "debug" and active_pets.size() > 0 and panel.has_method("setup"):
 			panel.call("setup", active_pets[0])
+		elif tab_name == "dispenser" and panel.has_method("populate_pet_roster"):
+			panel.call("populate_pet_roster", pet_roster)
 
 	_reposition_all_side_panels(true)
 
@@ -562,7 +722,7 @@ func _process(delta):
 		autosave_timer = 0.0
 		save_active_pets()
 
-	if Settings.play_pen_mode or OS.get_name() == "Android":
+	if Settings.play_pen_mode or is_mobile_platform():
 		return
 
 	var polygons = []
@@ -661,6 +821,15 @@ func combine_polygons(polygons_list: Array) -> PoolVector2Array:
 			
 	return combined
 
+func _apply_screen_stretch():
+	if is_mobile_platform():
+		var win = OS.window_size
+		var base_size = Vector2(480, 854) if win.x < win.y else Vector2(854, 480)
+		get_tree().set_screen_stretch(SceneTree.STRETCH_MODE_2D, SceneTree.STRETCH_ASPECT_EXPAND, base_size)
+	else:
+		# Desktop keeps 1:1 pixel coordinates so passthrough & window tracking stay accurate at 1080p/1440p/4K
+		get_tree().set_screen_stretch(SceneTree.STRETCH_MODE_DISABLED, SceneTree.STRETCH_ASPECT_IGNORE, Vector2(1024, 768))
+
 func apply_window_settings():
 	Engine.target_fps = Settings.target_fps
 	if Settings.target_fps > 0:
@@ -668,15 +837,15 @@ func apply_window_settings():
 	else:
 		Engine.iterations_per_second = 60
 
-	get_tree().set_screen_stretch(SceneTree.STRETCH_MODE_2D, SceneTree.STRETCH_ASPECT_EXPAND, Vector2(1024, 768))
+	_apply_screen_stretch()
 
-	if Settings.play_pen_mode or OS.get_name() == "Android":
+	if Settings.play_pen_mode or is_mobile_platform():
 		OS.window_borderless = false
 		get_tree().get_root().set_transparent_background(false)
 		OS.set_window_mouse_passthrough(PoolVector2Array())
 		last_passthrough_polygon = PoolVector2Array()
 		
-		if OS.get_name() != "Android":
+		if not is_mobile_platform():
 			var screen_idx = OS.current_screen
 			var screen_pos = OS.get_screen_position(screen_idx)
 			var screen_size = OS.get_screen_size(screen_idx)
@@ -758,43 +927,25 @@ var last_click_time: float = 0.0
 var last_click_pos: Vector2 = Vector2.ZERO
 
 func _unhandled_input(event):
+	# Deduplicate emulated mouse events from touch devices
+	if event is InputEventMouseButton and event.device == -1:
+		return
+
+	var is_press = false
+	var is_release = false
+	var pos = Vector2.ZERO
+
 	if event is InputEventMouseButton and event.button_index == BUTTON_LEFT:
-		if event.pressed:
-			is_pointer_holding = true
-			pointer_hold_start_time = OS.get_ticks_msec() * 0.001
-			pointer_hold_pos = event.global_position
-
-			var now = OS.get_ticks_msec() * 0.001
-			var pos = event.global_position
-			var delta_t = now - last_click_time
-			var dist = pos.distance_to(last_click_pos)
-			
-			if delta_t <= 0.38 and dist <= 30.0:
-				# Double click / double tap: walk pet to tap location with dig chance
-				last_click_time = 0.0
-				for p in active_pets:
-					if is_instance_valid(p) and p.has_method("walk_to_tap_location"):
-						p.call("walk_to_tap_location", pos, true)
-			else:
-				# Single click / single tap: Cage glass tap attention!
-				last_click_time = now
-				last_click_pos = pos
-				for p in active_pets:
-					if is_instance_valid(p) and p.has_method("on_glass_tapped"):
-						p.call("on_glass_tapped", pos)
-		else:
-			is_pointer_holding = false
-
+		is_press = event.pressed
+		is_release = not event.pressed
+		pos = event.global_position
 	elif event is InputEventScreenTouch:
-		if event.pressed:
-			is_pointer_holding = true
-			pointer_hold_start_time = OS.get_ticks_msec() * 0.001
-			pointer_hold_pos = event.position
-		else:
-			is_pointer_holding = false
+		is_press = event.pressed
+		is_release = not event.pressed
+		pos = event.position
 	elif event is InputEventScreenDrag:
 		pointer_hold_pos = event.position
-
+		return
 	elif event is InputEventKey and event.pressed:
 		match event.scancode:
 			KEY_F:
@@ -807,6 +958,47 @@ func _unhandled_input(event):
 				cure_pets()
 			KEY_D:
 				toggle_debug_panel()
+		return
+
+	if is_press:
+		# In touch layout, tapping outside an open sheet & outside the dock dismisses the sheet
+		if is_touch_layout():
+			var open_tab_id = ""
+			for tid in active_open_tabs.keys():
+				if active_open_tabs[tid]:
+					open_tab_id = tid
+					break
+			if open_tab_id != "":
+				var open_panel = _get_panel_for_tab(open_tab_id)
+				var inside_panel = is_instance_valid(open_panel) and open_panel.get_global_rect().has_point(pos)
+				var inside_dock = is_instance_valid(touch_dock) and touch_dock.get_global_rect().has_point(pos)
+				if not inside_panel and not inside_dock:
+					toggle_drawer_panel(open_tab_id)
+					return
+
+		is_pointer_holding = true
+		pointer_hold_start_time = OS.get_ticks_msec() * 0.001
+		pointer_hold_pos = pos
+
+		var now = OS.get_ticks_msec() * 0.001
+		var delta_t = now - last_click_time
+		var dist = pos.distance_to(last_click_pos)
+		
+		if delta_t <= 0.38 and dist <= 40.0:
+			# Double click / double tap: walk pet to tap location with dig chance
+			last_click_time = 0.0
+			for p in active_pets:
+				if is_instance_valid(p) and p.has_method("walk_to_tap_location"):
+					p.call("walk_to_tap_location", pos, true)
+		else:
+			# Single click / single tap: Cage glass tap attention!
+			last_click_time = now
+			last_click_pos = pos
+			for p in active_pets:
+				if is_instance_valid(p) and p.has_method("on_glass_tapped"):
+					p.call("on_glass_tapped", pos)
+	elif is_release:
+		is_pointer_holding = false
 
 func use_mop_tool(pos: Vector2 = Vector2.ZERO):
 	if pos == Vector2.ZERO:
@@ -930,7 +1122,9 @@ func update_pet_persistent_file(pet):
 			break
 
 func _on_viewport_size_changed():
-	if Settings.play_pen_mode or OS.get_name() == "Android":
+	if is_mobile_platform():
+		_apply_screen_stretch()
+	if Settings.play_pen_mode or is_mobile_platform():
 		OS.set_window_mouse_passthrough(PoolVector2Array())
 		last_passthrough_polygon = PoolVector2Array()
 	update_playpen_bg()
@@ -953,6 +1147,8 @@ func euthanize_pet(pet_info: Dictionary):
 	load_pet_roster()
 
 func save_active_pets():
+	if not _startup_complete:
+		return
 	var pet_list = []
 	for p in active_pets:
 		if is_instance_valid(p):

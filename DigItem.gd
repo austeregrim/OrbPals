@@ -26,13 +26,26 @@ func _process(delta):
 	update()
 
 func _on_input_event(_viewport, event, _shape_idx):
+	if event is InputEventMouseButton and event.device == -1:
+		return
 	if event is InputEventMouseButton and event.button_index == BUTTON_LEFT and event.pressed:
 		collect_item()
 
 func _unhandled_input(event):
+	if event is InputEventMouseButton and event.device == -1:
+		return
+	var is_press = false
+	var click_pos = Vector2.ZERO
 	if event is InputEventMouseButton and event.button_index == BUTTON_LEFT and event.pressed:
-		var click_pos = get_global_mouse_position()
-		if global_position.distance_to(click_pos) <= 28.0:
+		is_press = true
+		click_pos = event.global_position
+	elif event is InputEventScreenTouch and event.pressed:
+		is_press = true
+		click_pos = event.position
+	if is_press:
+		var is_mobile = (OS.get_name() == "Android" or OS.has_feature("mobile"))
+		var grab_r = 44.0 if is_mobile else 28.0
+		if global_position.distance_to(click_pos) <= grab_r:
 			collect_item()
 			get_tree().set_input_as_handled()
 

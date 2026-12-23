@@ -37,10 +37,16 @@ var master_slider: HSlider = null
 var sfx_slider: HSlider = null
 var music_slider: HSlider = null
 var pet_drawers_check: CheckBox = null
+var desktop_quiet_check: CheckBox = null
+var ui_scale_row: HBoxContainer = null
+var ui_scale_dropdown: OptionButton = null
+var ui_scale_values = ["auto", "100%", "125%", "150%", "175%", "200%"]
+var ui_scale_labels = ["Auto", "100%", "125%", "150%", "175%", "200%"]
 
 func _ready():
 	_ensure_scroll_container()
 	_setup_drawer_toggle_ui()
+	_setup_quiet_and_scale_ui()
 	save_btn.connect("pressed", self, "_on_save_pressed")
 	cancel_btn.connect("pressed", self, "_on_cancel_pressed")
 	
@@ -152,6 +158,45 @@ func _setup_drawer_toggle_ui():
 	if vbox.has_node("BtnRow"):
 		vbox.move_child(row, vbox.get_node("BtnRow").get_index())
 
+func _setup_quiet_and_scale_ui():
+	if not vbox:
+		return
+	if not vbox.has_node("DesktopQuietRow"):
+		var q_row = HBoxContainer.new()
+		q_row.name = "DesktopQuietRow"
+		q_row.rect_min_size = Vector2(0, 32)
+		var q_lbl = Label.new()
+		q_lbl.text = "Desktop Quiet Mode:"
+		q_lbl.hint_tooltip = "Mute unsolicited chirps & cursor nudge"
+		q_lbl.size_flags_horizontal = SIZE_EXPAND_FILL
+		q_row.add_child(q_lbl)
+		desktop_quiet_check = CheckBox.new()
+		desktop_quiet_check.name = "DesktopQuietCheck"
+		desktop_quiet_check.text = "Mute chirps"
+		desktop_quiet_check.hint_tooltip = "Mute unsolicited chirps & cursor nudge"
+		q_row.add_child(desktop_quiet_check)
+		vbox.add_child(q_row)
+		if vbox.has_node("BtnRow"):
+			vbox.move_child(q_row, vbox.get_node("BtnRow").get_index())
+
+	if not vbox.has_node("UiScaleRow"):
+		ui_scale_row = HBoxContainer.new()
+		ui_scale_row.name = "UiScaleRow"
+		ui_scale_row.rect_min_size = Vector2(0, 32)
+		var s_lbl = Label.new()
+		s_lbl.text = "UI Scale (Desktop):"
+		s_lbl.rect_min_size = Vector2(140, 0)
+		ui_scale_row.add_child(s_lbl)
+		ui_scale_dropdown = OptionButton.new()
+		ui_scale_dropdown.name = "UiScaleDropdown"
+		ui_scale_dropdown.size_flags_horizontal = SIZE_EXPAND_FILL
+		for label in ui_scale_labels:
+			ui_scale_dropdown.add_item(label)
+		ui_scale_row.add_child(ui_scale_dropdown)
+		vbox.add_child(ui_scale_row)
+		if vbox.has_node("BtnRow"):
+			vbox.move_child(ui_scale_row, vbox.get_node("BtnRow").get_index())
+
 
 func toggle_undock():
 	is_undocked = not is_undocked
@@ -210,6 +255,8 @@ func setup_ui():
 		screen_row.visible = not is_mobile
 	if window_detection_row:
 		window_detection_row.visible = not is_mobile
+	if ui_scale_row:
+		ui_scale_row.visible = not is_mobile
 		
 	# 1. Play Pen Check
 	play_pen_check.pressed = Settings.play_pen_mode
@@ -261,6 +308,15 @@ func setup_ui():
 	if pet_drawers_check:
 		pet_drawers_check.pressed = Settings.pets_can_open_drawers
 
+	# 9. Desktop Quiet Mode
+	if desktop_quiet_check:
+		desktop_quiet_check.pressed = Settings.desktop_quiet_mode
+
+	# 10. UI Scale (Desktop)
+	if ui_scale_dropdown:
+		var scale_idx = ui_scale_values.find(Settings.ui_scale_mode)
+		ui_scale_dropdown.selected = scale_idx if scale_idx != -1 else 0
+
 func _on_theme_color_changed(color: Color):
 	Settings.theme_color = color
 	Settings.emit_signal("theme_color_changed", color)
@@ -281,6 +337,12 @@ func _on_save_pressed():
 		Settings.pet_mortality_enabled = old_age_death_check.pressed
 	if pet_drawers_check:
 		Settings.pets_can_open_drawers = pet_drawers_check.pressed
+	if desktop_quiet_check:
+		Settings.desktop_quiet_mode = desktop_quiet_check.pressed
+	if ui_scale_dropdown:
+		var s_idx = ui_scale_dropdown.selected
+		if s_idx >= 0 and s_idx < ui_scale_values.size():
+			Settings.ui_scale_mode = ui_scale_values[s_idx]
 		
 	if master_slider:
 		Settings.master_volume = master_slider.value
@@ -291,9 +353,6 @@ func _on_save_pressed():
 	if music_slider:
 		Settings.music_volume = music_slider.value
 		if AudioManager: AudioManager.set_music_volume(music_slider.value)
-
-	if old_age_death_check:
-		Settings.pet_mortality_enabled = old_age_death_check.pressed
 	
 	# Save to disk
 	Settings.save_settings()
