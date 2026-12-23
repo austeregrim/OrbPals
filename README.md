@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/logo.png" alt="OrbPals" width="520" />
+</p>
+
 # OrbPals 🐾
 
 OrbPals is a physics-driven, interactive desktop pet application inspired by classic desktop pets like *Oddballz*. Your OrbPals bounce, squish, wander around your desktop windows, eat snacks, play with toys, dig up rare materials, and react dynamically to your interactions!
