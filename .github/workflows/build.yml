@@ -1,0 +1,298 @@
+name: Build OrbPals
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v[0-9]*'
+      - '[0-9]*.[0-9]*'
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  GODOT_RELEASE: "3.6-stable"
+  GODOT_TEMPLATE_DIR: "3.6.stable"
+  RCEDIT_VERSION: "v2.0.0"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install Wine for Windows icon/version embedding
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wine64 wine || sudo apt-get install -y --no-install-recommends wine
+          WINE_BIN="$(command -v wine64 || command -v wine)"
+          echo "Using Wine: $WINE_BIN"
+          test -n "$WINE_BIN"
+
+      - name: Cache Godot headless, export templates, and rcedit
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/godot-ci
+            ~/.local/share/godot/templates/${{ env.GODOT_TEMPLATE_DIR }}
+          key: ${{ runner.os }}-godot-${{ env.GODOT_RELEASE }}-rcedit-${{ env.RCEDIT_VERSION }}
+
+      - name: Download missing Godot tools and templates
+        run: |
+          set -euo pipefail
+          CACHE_DIR="$HOME/.cache/godot-ci"
+          TEMPLATE_DIR="$HOME/.local/share/godot/templates/${GODOT_TEMPLATE_DIR}"
+          GODOT_BIN="${CACHE_DIR}/Godot_v${GODOT_RELEASE}_linux_headless.64"
+          RCEDIT_BIN="${CACHE_DIR}/rcedit-x64.exe"
+          mkdir -p "$CACHE_DIR" "$TEMPLATE_DIR"
+
+          if [ ! -x "$GODOT_BIN" ]; then
+            echo "Downloading Godot ${GODOT_RELEASE} headless binary..."
+            curl -sSL -o "${RUNNER_TEMP}/godot_headless.zip" \
+              "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux_headless.64.zip"
+            unzip -q -o "${RUNNER_TEMP}/godot_headless.zip" -d "$CACHE_DIR"
+            chmod +x "$GODOT_BIN"
+            rm -f "${RUNNER_TEMP}/godot_headless.zip"
+          fi
+
+          if [ ! -f "${TEMPLATE_DIR}/linux_x11_64_release" ]; then
+            echo "Downloading Godot ${GODOT_RELEASE} export templates..."
+            curl -sSL -o "${RUNNER_TEMP}/templates.tpz" \
+              "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_export_templates.tpz"
+            rm -rf "${RUNNER_TEMP}/templates_extract"
+            unzip -q "${RUNNER_TEMP}/templates.tpz" -d "${RUNNER_TEMP}/templates_extract"
+            mv "${RUNNER_TEMP}/templates_extract/templates/"* "$TEMPLATE_DIR/"
+            rm -rf "${RUNNER_TEMP}/templates.tpz" "${RUNNER_TEMP}/templates_extract"
+          fi
+
+          if [ ! -f "$RCEDIT_BIN" ]; then
+            echo "Downloading rcedit ${RCEDIT_VERSION}..."
+            curl -sSL -o "$RCEDIT_BIN" \
+              "https://github.com/electron/rcedit/releases/download/${RCEDIT_VERSION}/rcedit-x64.exe"
+          fi
+
+          echo "GODOT_BIN=${GODOT_BIN}" >> "$GITHUB_ENV"
+          echo "RCEDIT_BIN=${RCEDIT_BIN}" >> "$GITHUB_ENV"
+
+      - name: Configure Godot editor settings and debug keystore
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android" "$HOME/.config/godot"
+          DEBUG_KEYSTORE="$HOME/.android/debug.keystore"
+          if [ ! -f "$DEBUG_KEYSTORE" ]; then
+            keytool -genkeypair -v \
+              -keystore "$DEBUG_KEYSTORE" \
+              -alias androiddebugkey \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass android \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          WINE_BIN="$(command -v wine64 || command -v wine)"
+          ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$ANDROID_SDK" ]; then
+            echo "::error::ANDROID_HOME / ANDROID_SDK_ROOT is not set"
+            exit 1
+          fi
+
+          cat > "$HOME/.config/godot/editor_settings-3.tres" <<EOF
+          [gd_resource type="EditorSettings" format=2]
+
+          [resource]
+          export/android/android_sdk_path = "${ANDROID_SDK}"
+          export/android/java_sdk_path = "${JAVA_HOME}"
+          export/android/debug_keystore = "${DEBUG_KEYSTORE}"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          export/windows/rcedit = "${RCEDIT_BIN}"
+          export/windows/wine = "${WINE_BIN}"
+          EOF
+
+          WINEDEBUG=-all DISPLAY="" "$WINE_BIN" "$RCEDIT_BIN" --help >/dev/null 2>&1 || true
+
+      - name: Configure export_presets.cfg for CI
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_USER: ${{ secrets.ANDROID_KEYSTORE_USER }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import os
+          import re
+
+          preset_path = "export_presets.cfg"
+          with open(preset_path, "r", encoding="utf-8") as f:
+              text = f.read()
+
+          def gd_escape(val: str) -> str:
+              return val.replace("\\", "\\\\").replace('"', '\\"')
+
+          def replace_key(content: str, key: str, value: str) -> str:
+              pattern = rf'^{re.escape(key)}=".*"$'
+              replacement = f'{key}="{gd_escape(value)}"'
+              new_content, count = re.subn(pattern, lambda _: replacement, content, count=1, flags=re.MULTILINE)
+              if count != 1:
+                  raise SystemExit(f"Expected to replace {key} once, replaced {count}")
+              return new_content
+
+          ks_b64 = os.environ.get("ANDROID_KEYSTORE_BASE64", "")
+          ks_user = os.environ.get("ANDROID_KEYSTORE_USER", "")
+          ks_pass = os.environ.get("ANDROID_KEYSTORE_PASSWORD", "")
+
+          if ks_b64 and ks_user and ks_pass:
+              ks_path = os.path.join(os.environ["RUNNER_TEMP"], "release.keystore")
+              with open(ks_path, "wb") as kf:
+                  kf.write(base64.b64decode(ks_b64))
+              os.chmod(ks_path, 0o600)
+              text = replace_key(text, "keystore/release", ks_path)
+              text = replace_key(text, "keystore/release_user", ks_user)
+              text = replace_key(text, "keystore/release_password", ks_pass)
+              export_flag = "--export"
+              print("Configured Android release keystore from secrets.")
+          else:
+              export_flag = "--export-debug"
+              print("Android release secrets not available; falling back to --export-debug.")
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_f:
+              env_f.write(f"ANDROID_EXPORT_FLAG={export_flag}\n")
+
+          ref = os.environ.get("GITHUB_REF", "")
+          if ref.startswith("refs/tags/"):
+              tag_name = os.environ["GITHUB_REF_NAME"]
+              tag_version = tag_name[1:] if tag_name.startswith("v") else tag_name
+              text = replace_key(text, "version/name", tag_version)
+              print(f"Updated Android version/name to {tag_version}")
+              m = re.match(r'^(\d+\.\d+\.\d+)', tag_version)
+              if m:
+                  win_ver = m.group(1)
+                  text = replace_key(text, "application/file_version", win_ver)
+                  text = replace_key(text, "application/product_version", win_ver)
+                  print(f"Updated Windows file/product version to {win_ver}")
+
+          with open(preset_path, "w", encoding="utf-8") as f:
+              f.write(text)
+          PY
+
+      - name: Import project resources
+        run: |
+          set -euo pipefail
+          timeout 120 "$GODOT_BIN" --path . --editor --quit
+          test -d .import
+          STEX_COUNT="$(find .import -name '*.stex' | wc -l)"
+          echo "Generated ${STEX_COUNT} .stex files in .import/"
+          test "$STEX_COUNT" -ge 15
+
+      - name: Export Linux, Windows, and Android binaries
+        run: |
+          set -euo pipefail
+          mkdir -p build/linux-x86_64 build/linux-arm64 build/windows-x64 build/android
+          "$GODOT_BIN" --path . --export "Linux/X11" "build/linux-x86_64/OrbPals.x86_64"
+          chmod +x build/linux-x86_64/OrbPals.x86_64
+          "$GODOT_BIN" --path . --export "Linux/X11 arm64" "build/linux-arm64/OrbPals.arm64"
+          chmod +x build/linux-arm64/OrbPals.arm64
+          WINEDEBUG=-all DISPLAY="" "$GODOT_BIN" --path . --export "Windows Desktop" "build/windows-x64/OrbPals.exe"
+          "$GODOT_BIN" --path . "$ANDROID_EXPORT_FLAG" "Android" "build/android/OrbPals.apk"
+
+      - name: Verify exported binaries and APK signature
+        run: |
+          set -euo pipefail
+          FILES=(
+            "build/linux-x86_64/OrbPals.x86_64"
+            "build/linux-arm64/OrbPals.arm64"
+            "build/windows-x64/OrbPals.exe"
+            "build/android/OrbPals.apk"
+          )
+          for f in "${FILES[@]}"; do
+            test -s "$f"
+            file "$f"
+          done
+
+          for d in \
+            "build/linux-x86_64/OrbPals.x86_64" \
+            "build/linux-arm64/OrbPals.arm64" \
+            "build/windows-x64/OrbPals.exe"
+          do
+            MAGIC="$(tail -c 4 "$d")"
+            echo "$d tail magic: $MAGIC"
+            test "$MAGIC" = "GDPC"
+            PCK_COUNT="$(find "$(dirname "$d")" -name '*.pck' | wc -l)"
+            test "$PCK_COUNT" -eq 0
+          done
+
+          ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          APKSIGNER="$(find "${ANDROID_SDK}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          echo "Using apksigner: $APKSIGNER"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose build/android/OrbPals.apk
+
+      - name: Cleanup keystore and restore export_presets.cfg
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/release.keystore"
+          git checkout -- export_presets.cfg
+
+      - name: Upload Linux x86_64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrbPals-linux-x86_64
+          path: build/linux-x86_64/OrbPals.x86_64
+          if-no-files-found: error
+
+      - name: Upload Linux arm64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrbPals-linux-arm64
+          path: build/linux-arm64/OrbPals.arm64
+          if-no-files-found: error
+
+      - name: Upload Windows x64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrbPals-windows-x64
+          path: build/windows-x64/OrbPals.exe
+          if-no-files-found: error
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OrbPals-android
+          path: build/android/OrbPals.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ASSETS=(
+            "build/linux-x86_64/OrbPals.x86_64"
+            "build/linux-arm64/OrbPals.arm64"
+            "build/windows-x64/OrbPals.exe"
+            "build/android/OrbPals.apk"
+          )
+          if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" --clobber "${ASSETS[@]}"
+          else
+            gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --generate-notes "${ASSETS[@]}"
+          fi
