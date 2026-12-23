@@ -17,6 +17,7 @@ var pet_mortality_enabled: bool = false
 var pets_can_open_drawers: bool = true
 var desktop_quiet_mode: bool = false
 var ui_scale_mode: String = "auto" # "auto", "100%", "125%", "150%", "175%", "200%"
+var cozy_night_mode: String = "auto" # "auto", "on", "off"
 var decay_rate_scale: float = 1.0
 var debug_unlocked: bool = false
 
@@ -43,6 +44,7 @@ func load_settings():
 		pets_can_open_drawers = config.get_value("settings", "pets_can_open_drawers", true)
 		desktop_quiet_mode = config.get_value("settings", "desktop_quiet_mode", false)
 		ui_scale_mode = config.get_value("settings", "ui_scale_mode", "auto")
+		cozy_night_mode = config.get_value("settings", "cozy_night_mode", "auto")
 		decay_rate_scale = config.get_value("settings", "decay_rate_scale", 1.0)
 		master_volume = config.get_value("settings", "master_volume", 0.8)
 		sfx_volume = config.get_value("settings", "sfx_volume", 0.8)
@@ -62,6 +64,7 @@ func save_settings():
 	config.set_value("settings", "pets_can_open_drawers", pets_can_open_drawers)
 	config.set_value("settings", "desktop_quiet_mode", desktop_quiet_mode)
 	config.set_value("settings", "ui_scale_mode", ui_scale_mode)
+	config.set_value("settings", "cozy_night_mode", cozy_night_mode)
 	config.set_value("settings", "decay_rate_scale", decay_rate_scale)
 	config.set_value("settings", "master_volume", master_volume)
 	config.set_value("settings", "sfx_volume", sfx_volume)
@@ -72,6 +75,14 @@ func save_settings():
 	var err = config.save(SAVE_PATH)
 	if err != OK:
 		print("Error saving settings: ", err)
+
+func is_night_mood_active() -> bool:
+	if cozy_night_mode == "on":
+		return true
+	if cozy_night_mode == "off":
+		return false
+	var h = int(OS.get_datetime().get("hour", 12))
+	return (h >= 20 or h < 6)
 
 func get_safe_theme_color(color: Color = theme_color) -> Color:
 	var lum = color.r * 0.299 + color.g * 0.587 + color.b * 0.114

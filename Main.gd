@@ -16,9 +16,18 @@ var DesktopWindowManagerScene = preload("res://DesktopWindowManager.gd")
 var RelationshipManagerScene = preload("res://RelationshipManager.gd")
 var TouchDockScene = preload("res://TouchDock.gd")
 var EggScript = preload("res://Egg.gd")
+var MilestoneManagerScript = preload("res://MilestoneManager.gd")
+var DoodleCanvasScript = preload("res://DoodleCanvas.gd")
+var BubbleWandScript = preload("res://BubbleWand.gd")
+var CrayonScript = preload("res://Crayon.gd")
+var SprayBottleScript = preload("res://SprayBottle.gd")
 
 var active_pets = [] # Array of active Pet instances on desktop
 var active_eggs = [] # Array of incubating Egg instances
+var milestone_manager = null
+var doodle_canvas = null
+var night_overlay = null
+var toast_label_panel = null
 var debug_panel = null
 var dispenser_device = null
 var trash_can = null
@@ -65,6 +74,15 @@ func _ready():
 	
 	relationship_manager = RelationshipManagerScene.new()
 	add_child(relationship_manager)
+
+	milestone_manager = MilestoneManagerScript.new()
+	milestone_manager.name = "MilestoneManager"
+	add_child(milestone_manager)
+	milestone_manager.connect("milestone_unlocked", self, "_on_milestone_unlocked")
+
+	doodle_canvas = DoodleCanvasScript.new()
+	doodle_canvas.name = "DoodleCanvas"
+	add_child(doodle_canvas)
 
 	get_viewport().connect("size_changed", self, "_on_viewport_size_changed")
 	apply_window_settings()
@@ -184,6 +202,12 @@ func _init_drawer_panels():
 	dispenser_device.connect("recall_pet", self, "recall_pet")
 	dispenser_device.connect("recall_all_pets", self, "recall_all_pets")
 	dispenser_device.connect("euthanize_pet", self, "euthanize_pet")
+	if dispenser_device.has_signal("spawn_bubble_wand"):
+		dispenser_device.connect("spawn_bubble_wand", self, "spawn_bubble_wand")
+	if dispenser_device.has_signal("spawn_crayon"):
+		dispenser_device.connect("spawn_crayon", self, "spawn_crayon")
+	if dispenser_device.has_signal("spawn_spray_bottle"):
+		dispenser_device.connect("spawn_spray_bottle", self, "spawn_spray_bottle")
 
 
 	# 2. Needs Panel (🐾)
@@ -421,6 +445,10 @@ func _reposition_all_side_panels(animated: bool = false):
 func _ensure_ui_on_top():
 	if is_instance_valid(playpen_bg):
 		move_child(playpen_bg, 0)
+		if is_instance_valid(doodle_canvas):
+			move_child(doodle_canvas, 1)
+	elif is_instance_valid(doodle_canvas):
+		move_child(doodle_canvas, 0)
 	for entry in side_panels_order:
 		var tid = entry["id"]
 		var p = entry["panel"]
@@ -435,6 +463,8 @@ func _ensure_ui_on_top():
 		touch_dock.raise()
 	if is_instance_valid(trash_can):
 		trash_can.raise()
+	if is_instance_valid(toast_label_panel):
+		toast_label_panel.raise()
 
 func schedule_tab_auto_close(tab_name: String, delay: float = 4.0):
 	yield(get_tree().create_timer(delay), "timeout")
@@ -813,7 +843,44 @@ func _on_egg_hatched(egg_node, pet_data: Dictionary, hatch_pos: Vector2):
 		AudioManager.play_pet_emotion(new_pet, "sing")
 
 	call_deferred("refresh_dispenser_roster")
+	if is_instance_valid(milestone_manager):
+		milestone_manager.record_progress("first_egg", 1)
 	save_active_pets()
+
+func _on_milestone_unlocked(_id: String, title: String, desc: String):
+	var vp = get_viewport_rect().size
+	if is_instance_valid(toast_label_panel):
+		toast_label_panel.queue_free()
+	var panel = PanelContainer.new()
+	panel.name = "MilestoneToast"
+	var st = StyleBoxFlat.new()
+	st.bg_color = Color(0.18, 0.16, 0.08, 0.96)
+	st.border_width_left = 2
+	st.border_width_top = 2
+	st.border_width_right = 2
+	st.border_width_bottom = 2
+	st.border_color = Color("ffd54f")
+	st.set_corner_radius_all(12)
+	st.content_margin_left = 14
+	st.content_margin_right = 14
+	st.content_margin_top = 8
+	st.content_margin_bottom = 8
+	panel.add_stylebox_override("panel", st)
+	var lbl = Label.new()
+	lbl.align = Label.ALIGN_CENTER
+	lbl.add_color_override("font_color", Color("fff8e1"))
+	lbl.text = "Sticker Unlocked: %s\n%s" % [title, desc]
+	panel.add_child(lbl)
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(panel)
+	toast_label_panel = panel
+	panel.rect_global_position = Vector2(max(12.0, (vp.x - 240.0) * 0.5), 24.0)
+	panel.raise()
+	var t = create_tween()
+	if t:
+		t.tween_interval(3.0)
+		t.tween_property(panel, "modulate:a", 0.0, 0.5)
+		t.tween_callback(panel, "queue_free")
 
 func _on_pet_hatched(pet_data: Dictionary):
 	spawn_egg(pet_data)
@@ -1065,9 +1132,24 @@ func update_playpen_bg():
 		playpen_bg.rect_position = Vector2.ZERO
 		playpen_bg.rect_size = vp_size
 		playpen_bg.visible = true
+
+		if not is_instance_valid(night_overlay):
+			night_overlay = Control.new()
+			night_overlay.name = "NightSkyOverlay"
+			night_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			night_overlay.set_script(GDScript.new())
+			night_overlay.get_script().source_code = "extends Control\nfunc _draw():\n\tdraw_rect(Rect2(Vector2.ZERO, rect_size), Color(0.04, 0.05, 0.16, 0.32))\n\tvar rng = RandomNumberGenerator.new()\n\trng.seed = 9001\n\tfor i in range(26):\n\t\tvar sx = rng.randf_range(16.0, max(32.0, rect_size.x - 16.0))\n\t\tvar sy = rng.randf_range(18.0, max(40.0, rect_size.y * 0.42))\n\t\tdraw_circle(Vector2(sx, sy), rng.randf_range(1.2, 2.6), Color(1.0, 0.96, 0.80, rng.randf_range(0.35, 0.80)))\n\tvar mc = Vector2(max(44.0, rect_size.x - 52.0), 54.0)\n\tdraw_circle(mc, 18.0, Color(1.0, 0.95, 0.72, 0.85))\n\tdraw_circle(mc + Vector2(6.0, -4.0), 15.0, Color(0.06, 0.07, 0.18, 0.95))\n"
+			night_overlay.get_script().reload()
+			playpen_bg.add_child(night_overlay)
+		night_overlay.rect_position = Vector2.ZERO
+		night_overlay.rect_size = vp_size
+		night_overlay.visible = Settings.is_night_mood_active()
+		night_overlay.update()
 	else:
 		if playpen_bg:
 			playpen_bg.visible = false
+		if is_instance_valid(night_overlay):
+			night_overlay.visible = false
 
 var last_click_time: float = 0.0
 var last_click_pos: Vector2 = Vector2.ZERO
@@ -1202,6 +1284,36 @@ func spawn_toy(pos: Vector2, toy_type_str: String = "ball"):
 	for p in active_pets:
 		if is_instance_valid(p) and p.has_method("on_toy_spawned"):
 			p.call("on_toy_spawned", toy)
+
+func spawn_bubble_wand(pos: Vector2 = Vector2.ZERO):
+	var wand = BubbleWandScript.new()
+	if _is_dispenser_nozzle_pos(pos):
+		var plan = get_varied_drop_plan()
+		wand.start_drop_to(plan["spawn_pos"], plan["landing_y"])
+	else:
+		wand.global_position = pos
+	add_child(wand)
+	active_items.append(wand)
+
+func spawn_crayon(pos: Vector2 = Vector2.ZERO):
+	var crayon = CrayonScript.new()
+	if _is_dispenser_nozzle_pos(pos):
+		var plan = get_varied_drop_plan()
+		crayon.start_drop_to(plan["spawn_pos"], plan["landing_y"])
+	else:
+		crayon.global_position = pos
+	add_child(crayon)
+	active_items.append(crayon)
+
+func spawn_spray_bottle(pos: Vector2 = Vector2.ZERO):
+	var bottle = SprayBottleScript.new()
+	if _is_dispenser_nozzle_pos(pos):
+		var plan = get_varied_drop_plan()
+		bottle.start_drop_to(plan["spawn_pos"], plan["landing_y"])
+	else:
+		bottle.global_position = pos
+	add_child(bottle)
+	active_items.append(bottle)
 
 
 func cure_pets():
