@@ -15,7 +15,8 @@ func _ready():
 func _update_position():
 	var vp_size = get_viewport_rect().size if get_viewport() else OS.window_size
 	var main = get_parent()
-	if main and main.has_method("is_touch_layout") and main.call("is_touch_layout"):
+	var is_touch = main and ((main.has_method("is_touch_input") and main.call("is_touch_input")) or (main.has_method("is_touch_layout") and main.call("is_touch_layout")))
+	if is_touch:
 		current_radius = TRASH_RADIUS_TOUCH
 		var play_bottom = main.call("get_play_area_bottom") if main.has_method("get_play_area_bottom") else vp_size.y
 		global_position = Vector2(vp_size.x - 56.0, play_bottom - 52.0)

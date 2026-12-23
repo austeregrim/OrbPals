@@ -12,7 +12,7 @@ var state_names = [
 	"SLEEPING", "AGITATED", "SICK", "RETURNING",
 	"EMERGING", "RELIEVING SELF", "SELF DISPENSE",
 	"WINDOW SIT", "PLAY WITH PET", "DIGGING", "BEGGING",
-	"DANCING", "SEEKING ATTENTION"
+	"DANCING", "SEEKING ATTENTION", "CUDDLING BABY"
 ]
 
 onready var prev_pet_btn = $Panel/Margin/VBox/PetSelectorRow/PrevBtn

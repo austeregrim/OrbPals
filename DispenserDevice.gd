@@ -20,6 +20,10 @@ onready var confirm_dialog = $ConfirmationDialog
 onready var tab_ear = $PanelTabEar
 onready var roster_vbox = $Panel/Margin/VBox/RosterScroll/RosterVBox
 
+const PetPortraitScript = preload("res://PetPortrait.gd")
+
+onready var roster_scroll = $Panel/Margin/VBox/RosterScroll
+
 var bottle_btn = null
 var chew_btn = null
 var stuffie_btn = null
@@ -31,13 +35,23 @@ var drag_offset = Vector2.ZERO
 var pending_euthanize_pet = null
 
 var available_pets = []
+var roster_filter: String = "all" # "all", "playing", "home"
+var filter_row: HBoxContainer = null
+var filter_all_btn: Button = null
+var filter_playing_btn: Button = null
+var filter_home_btn: Button = null
 var manage_mode: bool = false
 var manage_btn: Button = null
 onready var vbox = $Panel/Margin/VBox
 var undock_btn = null
 
 func _ready():
-	_ensure_scroll_container()
+	# Do NOT wrap VBox in an outer ScrollContainer — RosterScroll is the sole scroll container!
+	if roster_scroll:
+		roster_scroll.scroll_horizontal_enabled = false
+		roster_scroll.size_flags_horizontal = SIZE_EXPAND_FILL
+		roster_scroll.size_flags_vertical = SIZE_EXPAND_FILL
+		roster_scroll.rect_min_size = Vector2(0, 120)
 	_setup_icon_btn(food_btn, "res://assets/food_bowl.png", "Dispense Food Bowl")
 	_setup_icon_btn(cookie_btn, "res://assets/food_treat.png", "Dispense Cookie Treat")
 	_setup_icon_btn(ball_btn, "res://assets/toy_ball.png", "Dispense Bouncy Ball")
@@ -103,6 +117,22 @@ func _ready():
 			header_row.add_child(manage_btn)
 			if recall_all_btn:
 				header_row.move_child(manage_btn, recall_all_btn.get_index())
+
+	if vbox and roster_scroll and not vbox.has_node("FilterRow"):
+		filter_row = HBoxContainer.new()
+		filter_row.name = "FilterRow"
+		filter_row.add_constant_override("separation", 6)
+
+		filter_all_btn = _create_filter_btn("All", "all")
+		filter_playing_btn = _create_filter_btn("Playing", "playing")
+		filter_home_btn = _create_filter_btn("Home", "home")
+		filter_row.add_child(filter_all_btn)
+		filter_row.add_child(filter_playing_btn)
+		filter_row.add_child(filter_home_btn)
+
+		vbox.add_child(filter_row)
+		vbox.move_child(filter_row, roster_scroll.get_index())
+		_update_filter_btn_styles()
 
 	if confirm_dialog:
 		confirm_dialog.connect("confirmed", self, "_on_euthanize_confirmed")
@@ -197,6 +227,31 @@ func _on_titlebar_gui_input(event):
 		new_pos.y = clamp(new_pos.y, 0, max(0, vp_size.y - rect_size.y))
 		rect_global_position = new_pos
 
+func _create_filter_btn(label_text: String, mode: String) -> Button:
+	var btn = Button.new()
+	btn.name = "Filter_" + mode
+	btn.text = label_text
+	btn.toggle_mode = true
+	btn.pressed = (roster_filter == mode)
+	btn.size_flags_horizontal = SIZE_EXPAND_FILL
+	btn.rect_min_size = Vector2(0, 32)
+	btn.connect("pressed", self, "_on_filter_pressed", [mode])
+	return btn
+
+func _on_filter_pressed(mode: String):
+	if AudioManager: AudioManager.play_button_beep()
+	roster_filter = mode
+	_update_filter_btn_styles()
+	populate_pet_roster(available_pets)
+
+func _update_filter_btn_styles():
+	if filter_all_btn:
+		filter_all_btn.pressed = (roster_filter == "all")
+	if filter_playing_btn:
+		filter_playing_btn.pressed = (roster_filter == "playing")
+	if filter_home_btn:
+		filter_home_btn.pressed = (roster_filter == "home")
+
 func populate_pet_roster(pet_list: Array):
 	available_pets = pet_list
 	if not roster_vbox:
@@ -218,26 +273,85 @@ func populate_pet_roster(pet_list: Array):
 				if ap.pet_name != "":
 					active_names.append(ap.pet_name.to_lower())
 
+	var playing_entries = []
+	var home_entries = []
 	for pet_info in available_pets:
 		var pid = pet_info.get("pet_id", "")
 		var pname = pet_info.get("pet_name", pet_info.get("breed_name", "Unknown"))
+		var is_active = (pid != "" and active_ids.has(pid)) or (pname != "" and active_names.has(pname.to_lower()))
+		if is_active:
+			playing_entries.append({"info": pet_info, "active": true})
+		else:
+			home_entries.append({"info": pet_info, "active": false})
+
+	if filter_all_btn:
+		filter_all_btn.text = "All (%d)" % available_pets.size()
+	if filter_playing_btn:
+		filter_playing_btn.text = "Playing (%d)" % playing_entries.size()
+	if filter_home_btn:
+		filter_home_btn.text = "Home (%d)" % home_entries.size()
+
+	# Sort Playing pets first, then Home pets
+	var ordered = []
+	if roster_filter == "all":
+		ordered = playing_entries + home_entries
+	elif roster_filter == "playing":
+		ordered = playing_entries
+	else:
+		ordered = home_entries
+
+	for entry in ordered:
+		var pet_info = entry["info"]
+		var is_active = entry["active"]
+		var pname = pet_info.get("pet_name", pet_info.get("breed_name", "Unknown"))
 		var raw_stage = str(pet_info.get("life_stage", "adult"))
-		var stage = raw_stage.capitalize()
-		
-		var is_active = false
-		if pid != "" and active_ids.has(pid):
-			is_active = true
-		elif pname != "" and active_names.has(pname.to_lower()):
-			is_active = true
+		var stage = "Baby" if (raw_stage == "infant" or raw_stage == "hatchling") else raw_stage.capitalize()
+
+		var traits = []
+		if str(pet_info.get("wing_type", "none")) != "none":
+			traits.append("Wings")
+		if str(pet_info.get("body_emblem", "none")) != "none":
+			traits.append(str(pet_info.get("body_emblem")).replace("_", " ").capitalize())
+		elif str(pet_info.get("head_feature", "none")) != "none":
+			traits.append(str(pet_info.get("head_feature")).replace("_", " ").capitalize())
+		var subtitle = stage if traits.empty() else ("%s • %s" % [stage, traits[0]])
 
 		var card = PanelContainer.new()
-		card.rect_min_size = Vector2(0, 48)
+		card.rect_min_size = Vector2(0, 58)
+		var card_style = StyleBoxFlat.new()
+		card_style.set_corner_radius_all(8)
+		card_style.content_margin_left = 6
+		card_style.content_margin_right = 6
+		card_style.content_margin_top = 4
+		card_style.content_margin_bottom = 4
+		if is_active:
+			card_style.bg_color = Color(0.11, 0.24, 0.16, 0.92)
+			card_style.border_width_left = 3
+			card_style.border_width_top = 1
+			card_style.border_width_right = 1
+			card_style.border_width_bottom = 1
+			card_style.border_color = Color(0.40, 0.90, 0.50, 0.85)
+		else:
+			card_style.bg_color = Color(0.13, 0.15, 0.22, 0.88)
+			card_style.border_width_left = 1
+			card_style.border_width_top = 1
+			card_style.border_width_right = 1
+			card_style.border_width_bottom = 1
+			card_style.border_color = Color(0.32, 0.38, 0.52, 0.55)
+		card.add_stylebox_override("panel", card_style)
 
 		var hbox = HBoxContainer.new()
 		hbox.add_constant_override("separation", 8)
 
+		# Live procedural portrait thumbnail!
+		var portrait = PetPortraitScript.new()
+		portrait.name = "PetPortrait"
+		portrait.setup(pet_info)
+		hbox.add_child(portrait)
+
 		var info_vbox = VBoxContainer.new()
 		info_vbox.size_flags_horizontal = SIZE_EXPAND_FILL
+		info_vbox.alignment = BoxContainer.ALIGN_CENTER
 
 		var name_lbl = Label.new()
 		name_lbl.text = pname
@@ -245,46 +359,19 @@ func populate_pet_roster(pet_list: Array):
 		info_vbox.add_child(name_lbl)
 
 		var stage_lbl = Label.new()
-		stage_lbl.text = "Stage: " + stage
-		stage_lbl.add_color_override("font_color", Color(0.7, 0.85, 1.0, 0.8))
+		stage_lbl.text = subtitle
+		stage_lbl.add_color_override("font_color", Color(0.65, 0.95, 0.72, 0.9) if is_active else Color(0.72, 0.80, 0.95, 0.8))
 		info_vbox.add_child(stage_lbl)
 
 		hbox.add_child(info_vbox)
 
-		# 3-Year-Old Friendly Visual Status Badge (Sun / Playing vs House / Home)
-		var status_badge = PanelContainer.new()
-		status_badge.rect_min_size = Vector2(80, 32)
-		var badge_style = StyleBoxFlat.new()
-		badge_style.set_corner_radius_all(6)
-		badge_style.content_margin_left = 6
-		badge_style.content_margin_right = 6
-		badge_style.content_margin_top = 4
-		badge_style.content_margin_bottom = 4
-
-		var status_lbl = Label.new()
-		status_lbl.align = Label.ALIGN_CENTER
-		status_lbl.valign = Label.VALIGN_CENTER
-
-		if is_active:
-			badge_style.bg_color = Color(0.15, 0.45, 0.2, 0.85)
-			status_lbl.text = "☀️ Playing"
-			status_lbl.add_color_override("font_color", Color(0.6, 1.0, 0.6))
-		else:
-			badge_style.bg_color = Color(0.2, 0.25, 0.4, 0.85)
-			status_lbl.text = "🏠 Home"
-			status_lbl.add_color_override("font_color", Color(0.75, 0.85, 1.0))
-
-		status_badge.add_stylebox_override("panel", badge_style)
-		status_badge.add_child(status_lbl)
-		hbox.add_child(status_badge)
-
 		# Action Button
 		var action_btn = Button.new()
-		action_btn.rect_min_size = Vector2(96, 42)
+		action_btn.rect_min_size = Vector2(88, 42)
 		if is_active:
 			action_btn.text = "Recall"
 			action_btn.hint_tooltip = "Send %s back to dispenser" % pname
-			action_btn.add_color_override("font_color", Color(1.0, 0.8, 0.5))
+			action_btn.add_color_override("font_color", Color(1.0, 0.82, 0.45))
 			action_btn.connect("pressed", self, "_on_recall_card_pressed", [pet_info])
 		else:
 			action_btn.text = "Call Out"
@@ -297,7 +384,7 @@ func populate_pet_roster(pet_list: Array):
 			var del_btn = Button.new()
 			del_btn.name = "DeleteBtn"
 			del_btn.text = "X"
-			del_btn.rect_min_size = Vector2(40, 42)
+			del_btn.rect_min_size = Vector2(38, 42)
 			del_btn.add_color_override("font_color", Color(1.0, 0.35, 0.35))
 			del_btn.hint_tooltip = "Permanently delete/euthanize %s" % pname
 			del_btn.connect("pressed", self, "_on_euthanize_card_pressed", [pet_info])
@@ -369,6 +456,9 @@ func get_nozzle_global_position() -> Vector2:
 		return Vector2(vp.x * 0.5, vp.y * 0.28)
 
 	var r = $Panel.get_global_rect()
+	if main and main.has_method("is_tablet_device") and main.call("is_tablet_device") and r.position.x < vp.x - 10.0:
+		return Vector2(max(60.0, r.position.x - 56.0), clamp(r.position.y + 80.0, 60.0, vp.y - 120.0))
+
 	if $Panel.visible and r.size.x > 10 and r.position.x >= -50 and r.position.x <= vp.x:
 		return r.position + Vector2(r.size.x / 2.0, r.size.y + 10.0)
 		

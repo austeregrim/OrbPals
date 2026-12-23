@@ -15,8 +15,10 @@ var SplashScreenScene = preload("res://SplashScreen.tscn")
 var DesktopWindowManagerScene = preload("res://DesktopWindowManager.gd")
 var RelationshipManagerScene = preload("res://RelationshipManager.gd")
 var TouchDockScene = preload("res://TouchDock.gd")
+var EggScript = preload("res://Egg.gd")
 
 var active_pets = [] # Array of active Pet instances on desktop
+var active_eggs = [] # Array of incubating Egg instances
 var debug_panel = null
 var dispenser_device = null
 var trash_can = null
@@ -105,9 +107,22 @@ func _raise_window_to_foreground_on_start():
 func is_mobile_platform() -> bool:
 	return OS.get_name() == "Android" or OS.has_feature("mobile")
 
+func is_tablet_device() -> bool:
+	if not is_mobile_platform():
+		return false
+	var dpi = OS.get_screen_dpi()
+	if dpi <= 0:
+		dpi = 160
+	var short_in = min(OS.window_size.x, OS.window_size.y) / float(dpi)
+	return short_in >= 4.8
+
+func is_touch_input() -> bool:
+	return is_mobile_platform() or is_touch_layout()
+
 func is_touch_layout() -> bool:
+	# Bottom dock + slide-up sheet ONLY on phones or narrow portrait desktop Play-Pen
 	if is_mobile_platform():
-		return true
+		return not is_tablet_device()
 	var vp = get_viewport_rect().size
 	if Settings.play_pen_mode and vp.x < vp.y and vp.x < 700.0:
 		return true
@@ -116,6 +131,8 @@ func is_touch_layout() -> bool:
 func get_ui_scale() -> float:
 	if is_touch_layout():
 		return 1.0
+	if is_tablet_device():
+		return 1.22
 	var mode = Settings.ui_scale_mode if ("ui_scale_mode" in Settings) else "auto"
 	if mode == "auto":
 		var dpi = OS.get_screen_dpi()
@@ -307,12 +324,13 @@ func _reposition_all_side_panels(animated: bool = false):
 			touch_dock.raise()
 		return
 
-	# --- Desktop side-tabs mode ---
+	# --- Desktop / Tablet side-tabs mode ---
 	if is_instance_valid(touch_dock):
 		touch_dock.visible = false
 
+	var tablet_mode = is_tablet_device()
 	var total_tabs = side_panels_order.size()
-	var top_start_y = round(30.0 * ui_scale)
+	var top_start_y = 56.0 if tablet_mode else round(30.0 * ui_scale)
 	var tab_w = round(50.0 * ui_scale)
 	var tab_h = round(44.0 * ui_scale)
 	var tab_spacing = round(6.0 * ui_scale)
@@ -378,7 +396,7 @@ func _reposition_all_side_panels(animated: bool = false):
 			panel.tab_ear.set_active(is_open)
 
 		if "undock_btn" in panel and is_instance_valid(panel.undock_btn):
-			panel.undock_btn.visible = true
+			panel.undock_btn.visible = not tablet_mode
 
 		# If panel is open and currently undocked, keep its custom undocked position!
 		if is_open and ("is_undocked" in panel) and panel.is_undocked:
@@ -428,8 +446,8 @@ func toggle_drawer_panel(tab_name: String):
 		if tab_name == "dispenser" and panel.has_method("set_manage_mode"):
 			panel.call("set_manage_mode", false)
 	else:
-		# On touch layout, keep only a single bottom sheet open at a time
-		if is_touch_layout():
+		# On phone OR tablet touch layout, keep only a single panel open at a time
+		if is_touch_layout() or is_tablet_device():
 			for open_id in active_open_tabs.keys():
 				if open_id != tab_name and active_open_tabs[open_id]:
 					active_open_tabs[open_id] = false
@@ -679,8 +697,74 @@ func refresh_dispenser_roster():
 func open_genetic_builder():
 	toggle_drawer_panel("genetics")
 
+func get_all_existing_pet_names() -> Array:
+	var names = []
+	for entry in pet_roster:
+		var n = String(entry.get("pet_name", ""))
+		if n != "":
+			names.append(n)
+	for p in active_pets:
+		if is_instance_valid(p) and p.pet_name != "":
+			names.append(p.pet_name)
+	for egg in active_eggs:
+		if is_instance_valid(egg) and egg.pet_data.has("pet_name"):
+			names.append(String(egg.pet_data["pet_name"]))
+	return names
+
+func spawn_egg(pet_data: Dictionary, pos: Vector2 = Vector2.ZERO, start_progress: float = 0.0):
+	var egg = EggScript.new()
+	egg.setup(pet_data, start_progress)
+	if pos == Vector2.ZERO:
+		if is_instance_valid(dispenser_device):
+			pos = dispenser_device.get_nozzle_global_position()
+		else:
+			var vp = get_viewport_rect().size
+			pos = Vector2(vp.x * 0.5, vp.y * 0.28)
+	egg.global_position = pos
+	egg.velocity = Vector2(rand_range(-40.0, 40.0), -110.0)
+	add_child(egg)
+	active_items.append(egg)
+	active_eggs.append(egg)
+	egg.connect("hatched", self, "_on_egg_hatched")
+	save_active_pets()
+	return egg
+
+func _on_egg_hatched(egg_node, pet_data: Dictionary, hatch_pos: Vector2):
+	if egg_node in active_eggs:
+		active_eggs.erase(egg_node)
+	if egg_node in active_items:
+		active_items.erase(egg_node)
+	if is_instance_valid(egg_node):
+		egg_node.queue_free()
+
+	# Save newborn pet to persistent roster and hatch RIGHT at the egg's location
+	save_custom_pet(pet_data)
+	var new_pet = PetScene.instance()
+	add_child(new_pet)
+	active_pets.append(new_pet)
+	new_pet.connect("returned_to_box", self, "_on_pet_returned_to_box", [new_pet])
+	new_pet.setup_custom_data(pet_data)
+	new_pet.global_position = hatch_pos
+	new_pet.transition_scale = 1.0
+	if new_pet.has_method("_change_state"):
+		new_pet.call("_change_state", 0)
+	for pt_i in range(new_pet.point_positions.size()):
+		new_pet.point_positions[pt_i] = hatch_pos + (new_pet.target_relative_offsets[pt_i] if pt_i < new_pet.target_relative_offsets.size() else Vector2.ZERO)
+	for seg_i in range(new_pet.segment_positions.size()):
+		new_pet.segment_positions[seg_i] = hatch_pos + Vector2.LEFT * (seg_i * new_pet.active_breed.segment_spacing)
+	if new_pet.has_method("trigger_hop"):
+		new_pet.call("trigger_hop", 180.0)
+	if new_pet.has_method("spawn_fx_particle"):
+		new_pet.call("spawn_fx_particle", "sparkle", 8)
+		new_pet.call("spawn_fx_particle", "heart", 4)
+	if AudioManager:
+		AudioManager.play_pet_emotion(new_pet, "sing")
+
+	call_deferred("refresh_dispenser_roster")
+	save_active_pets()
+
 func _on_pet_hatched(pet_data: Dictionary):
-	summon_pet(pet_data)
+	spawn_egg(pet_data)
 
 func open_inventory():
 	toggle_drawer_panel("inventory")
@@ -822,7 +906,11 @@ func combine_polygons(polygons_list: Array) -> PoolVector2Array:
 	return combined
 
 func _apply_screen_stretch():
-	if is_mobile_platform():
+	if is_tablet_device():
+		var win = OS.window_size
+		var base_size = Vector2(720, 1152) if win.x < win.y else Vector2(1152, 720)
+		get_tree().set_screen_stretch(SceneTree.STRETCH_MODE_2D, SceneTree.STRETCH_ASPECT_EXPAND, base_size)
+	elif is_mobile_platform():
 		var win = OS.window_size
 		var base_size = Vector2(480, 854) if win.x < win.y else Vector2(854, 480)
 		get_tree().set_screen_stretch(SceneTree.STRETCH_MODE_2D, SceneTree.STRETCH_ASPECT_EXPAND, base_size)
@@ -1179,7 +1267,32 @@ func save_active_pets():
 		f.store_string(JSON.print(pet_list, "  "))
 		f.close()
 
+	# Persist incubating eggs so closing the app never loses an egg
+	var egg_list = []
+	for egg in active_eggs:
+		if is_instance_valid(egg) and egg.has_method("get_save_dict"):
+			egg_list.append(egg.call("get_save_dict"))
+	var fe = File.new()
+	if fe.open("user://active_eggs.json", File.WRITE) == OK:
+		fe.store_string(JSON.print(egg_list, "  "))
+		fe.close()
+
 func restore_active_pets():
+	# Restore incubating eggs first
+	var fe = File.new()
+	if fe.file_exists("user://active_eggs.json"):
+		if fe.open("user://active_eggs.json", File.READ) == OK:
+			var etext = fe.get_as_text()
+			fe.close()
+			var eres = JSON.parse(etext)
+			if eres.error == OK and eres.result is Array:
+				for e_dict in eres.result:
+					if e_dict is Dictionary and e_dict.has("pet_data"):
+						var epos = Vector2(float(e_dict.get("pos_x", 300.0)), float(e_dict.get("pos_y", 250.0)))
+						var eprog = float(e_dict.get("incubation_progress", 0.0))
+						var egg = spawn_egg(e_dict["pet_data"], epos, eprog)
+						egg.velocity = Vector2.ZERO
+
 	var f = File.new()
 	if not f.file_exists("user://active_pets.json"):
 		return
