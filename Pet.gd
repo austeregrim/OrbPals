@@ -19,7 +19,8 @@ enum State {
 	DIGGING,
 	BEGGING,
 	DANCING,
-	SEEK_ATTENTION
+	SEEK_ATTENTION,
+	CUDDLE_BABY
 }
 
 signal returned_to_box(breed_name)
@@ -67,6 +68,20 @@ var has_cheeks: bool = true
 var cheek_color: Color = Color("ff6688")
 var weight: float = 1.0 # 0.7 (lean) to 1.3 (chubby)
 var bored_eater: bool = false # genetic trait causing pet to eat when bored
+
+# Expanded Genetic Anatomy (limbs, arms & rare body emblem)
+var leg_segments: int = 2 # 1 (stubby), 2 (knee), 3 (tall multi-jointed)
+var has_arms: bool = false
+var arm_segments: int = 1 # 1 or 2
+var arm_style: String = "stubby" # "stubby", "long", "pincer", "flipper"
+var body_emblem: String = "none" # "none", "heart", "star", "polka_dots", "lightning", "diamond"
+var emblem_color: Color = Color("ffe066")
+
+# Baby cuddling & egg warming
+var baby_care_cooldown: float = 0.0
+var cuddle_baby_target = null
+var baby_cuddle_fx_timer: float = 0.0
+var egg_warm_target = null
 
 # Multi-pet social & digging
 
@@ -406,6 +421,7 @@ func _physics_process(delta):
 	# 1.1 Cooldowns, hop juice, squash recovery & particles
 	toy_play_cooldown = max(0.0, toy_play_cooldown - delta)
 	social_cooldown = max(0.0, social_cooldown - delta)
+	baby_care_cooldown = max(0.0, baby_care_cooldown - delta)
 	ball_giggle_cooldown = max(0.0, ball_giggle_cooldown - delta)
 	pet_rub_emote_timer = max(0.0, pet_rub_emote_timer - delta)
 	if hop_height > 0.0 or hop_vel != 0.0:
@@ -716,12 +732,9 @@ func _physics_process(delta):
 	# 5.7 Simulate procedural step-locking for limbs
 	if active_breed.has_limbs and foot_positions.size() == active_breed.num_limbs:
 		for l_idx in range(active_breed.num_limbs):
-			var seg_idx = 1
+			var seg_idx = 1 + int(l_idx / 2)
 			var is_left = (l_idx % 2 == 0)
 			var side_sign = -1.0 if is_left else 1.0
-			
-			if active_breed.num_limbs == 4 and l_idx >= 2:
-				seg_idx = 2
 				
 			if seg_idx >= segment_positions.size():
 				seg_idx = segment_positions.size() - 1
@@ -756,11 +769,7 @@ func _physics_process(delta):
 				var d = foot_positions[l_idx].distance_to(desired_foot)
 				# Trigger a step if foot is too far and body is moving
 				if d > 16.0 and center_vel.length() > 15.0:
-					var alt_idx = 0
-					if active_breed.num_limbs == 4:
-						alt_idx = 1 - l_idx if l_idx < 2 else 5 - l_idx
-					else:
-						alt_idx = 1 - l_idx
+					var alt_idx = l_idx + 1 if is_left else l_idx - 1
 						
 					# Alternating foot gating
 					if alt_idx >= foot_step_progress.size() or foot_step_progress[alt_idx] >= 0.5:
@@ -1048,6 +1057,42 @@ func on_toy_thrown(toy):
 		toy_play_cooldown = 0.0
 		_change_state(State.CHASE_ITEM)
 
+func is_baby() -> bool:
+	return life_stage == "infant" or life_stage == "hatchling"
+
+func _find_baby_to_cuddle():
+	var main = get_parent()
+	if not main or not ("active_pets" in main):
+		return null
+	var needy_baby = null
+	var closest_baby = null
+	var min_d = 999999.0
+	for p in main.active_pets:
+		if is_instance_valid(p) and p != self and p.has_method("is_baby") and p.call("is_baby"):
+			if p.current_state == State.RETURNING_TO_DISPENSER or p.current_state == State.EMERGING_FROM_DISPENSER or p.current_state == State.SICK:
+				continue
+			var d = global_position.distance_to(p.global_position)
+			if p.stats and (p.stats.affection < 60.0 or p.stats.energy < 40.0):
+				needy_baby = p
+			if d < min_d:
+				min_d = d
+				closest_baby = p
+	return needy_baby if is_instance_valid(needy_baby) else closest_baby
+
+func _find_incubating_egg() -> Node2D:
+	var main = get_parent()
+	if not main or not ("active_items" in main):
+		return null
+	var closest = null
+	var min_d = 999999.0
+	for item in main.active_items:
+		if is_instance_valid(item) and item.get("is_egg") == true:
+			var d = global_position.distance_to(item.global_position)
+			if d < min_d:
+				min_d = d
+				closest = item
+	return closest
+
 func _find_active_boombox() -> Node2D:
 	var main = get_parent()
 	if not main or not ("active_items" in main):
@@ -1246,6 +1291,18 @@ func _evaluate_states(delta):
 					_change_state(State.WANDER)
 			elif not is_infant_stage and not is_adult_stage and state_timer > rand_range(2.0, 4.0):
 				_change_state(State.WANDER)
+			if not is_infant_stage and baby_care_cooldown <= 0.0 and stats.hunger >= 35.0 and stats.energy >= 25.0 and stats.toilet < 75.0 and current_state == State.IDLE:
+				var baby_i = _find_baby_to_cuddle()
+				if is_instance_valid(baby_i) and (randf() < 0.02 or (baby_i.stats and (baby_i.stats.affection < 60.0 or baby_i.stats.energy < 40.0))):
+					cuddle_baby_target = baby_i
+					egg_warm_target = null
+					_change_state(State.CUDDLE_BABY)
+				else:
+					var egg_i = _find_incubating_egg()
+					if is_instance_valid(egg_i) and randf() < 0.012:
+						egg_warm_target = egg_i
+						cuddle_baby_target = null
+						_change_state(State.CUDDLE_BABY)
 				
 		State.WANDER:
 			if _scan_for_food_or_treat():
@@ -1263,6 +1320,18 @@ func _evaluate_states(delta):
 				if other_pet.current_state == State.IDLE or other_pet.current_state == State.WANDER:
 					other_pet.partner_pet = self
 					other_pet._change_state(State.PLAY_WITH_PET)
+			elif not is_baby() and baby_care_cooldown <= 0.0 and stats.hunger >= 35.0 and stats.energy >= 25.0 and stats.toilet < 75.0:
+				var baby_w = _find_baby_to_cuddle()
+				if is_instance_valid(baby_w) and (randf() < 0.025 or (baby_w.stats and (baby_w.stats.affection < 60.0 or baby_w.stats.energy < 40.0))):
+					cuddle_baby_target = baby_w
+					egg_warm_target = null
+					_change_state(State.CUDDLE_BABY)
+				else:
+					var egg_w = _find_incubating_egg()
+					if is_instance_valid(egg_w) and randf() < 0.015:
+						egg_warm_target = egg_w
+						cuddle_baby_target = null
+						_change_state(State.CUDDLE_BABY)
 			elif stats.curiosity < 45.0 and randf() < 0.0015 and not is_infant_stage:
 				_change_state(State.DIGGING)
 			elif not is_infant_stage and (stats.affection < 50.0 or (stats.boredom < 42.0 and not is_instance_valid(toy))):
@@ -1290,6 +1359,13 @@ func _evaluate_states(delta):
 				toy_session_timer = 0.0
 				_change_state(State.CHASE_ITEM)
 			elif (stats.affection >= 65.0 and stats.boredom >= 50.0 and stats.hunger >= 45.0) or state_timer > 18.0:
+				_change_state(State.IDLE)
+
+		State.CUDDLE_BABY:
+			if (not is_instance_valid(cuddle_baby_target) and not is_instance_valid(egg_warm_target)) or state_timer > 9.0:
+				baby_care_cooldown = rand_range(18.0, 28.0)
+				cuddle_baby_target = null
+				egg_warm_target = null
 				_change_state(State.IDLE)
 
 		State.PLAY_WITH_PET:
@@ -1553,6 +1629,56 @@ func _update_state_behavior(delta):
 				attention_chirp_timer = 0.0
 				if AudioManager:
 					AudioManager.play_pet_emotion(self, "whistle" if randf() < 0.5 else "question_huh")
+
+		State.CUDDLE_BABY:
+			if is_instance_valid(cuddle_baby_target):
+				var to_baby = cuddle_baby_target.global_position - global_position
+				var dist_b = to_baby.length()
+				var cuddle_dist = base_radius + cuddle_baby_target.base_radius + 20.0
+				if dist_b > cuddle_dist:
+					var spd = 85.0 if dist_b > 90.0 else 42.0
+					center_vel = lerp(center_vel, to_baby.normalized() * spd, 0.14)
+					look_dir = to_baby.normalized() if dist_b > 1.0 else look_dir
+				else:
+					center_vel = lerp(center_vel, Vector2.ZERO, 0.25)
+					look_dir = to_baby.normalized() if dist_b > 1.0 else look_dir
+					visual_squash = Vector2(1.0 + sin(state_timer * 4.0) * 0.06, 1.0 - sin(state_timer * 4.0) * 0.06)
+					if stats:
+						stats.affection = clamp(stats.affection + 12.0 * delta, 0.0, 100.0)
+						stats.boredom = clamp(stats.boredom + 10.0 * delta, 0.0, 100.0)
+					if cuddle_baby_target.stats:
+						cuddle_baby_target.stats.affection = clamp(cuddle_baby_target.stats.affection + 16.0 * delta, 0.0, 100.0)
+						cuddle_baby_target.stats.boredom = clamp(cuddle_baby_target.stats.boredom + 12.0 * delta, 0.0, 100.0)
+						cuddle_baby_target.stats.agitation = max(0.0, cuddle_baby_target.stats.agitation - 25.0 * delta)
+					cuddle_baby_target.look_dir = (-to_baby).normalized() if dist_b > 1.0 else cuddle_baby_target.look_dir
+					var main_cb = get_parent()
+					if main_cb and "relationship_manager" in main_cb and is_instance_valid(main_cb.relationship_manager):
+						main_cb.relationship_manager.modify_relationship(pet_id, cuddle_baby_target.pet_id, delta * 4.0, 0.0)
+					baby_cuddle_fx_timer += delta
+					if baby_cuddle_fx_timer >= 1.6:
+						baby_cuddle_fx_timer = 0.0
+						trigger_hop(85.0)
+						spawn_fx_particle("heart", 1)
+						cuddle_baby_target.spawn_fx_particle("heart", 1)
+						cuddle_baby_target.visual_squash = Vector2(1.12, 0.90)
+						if not Settings.desktop_quiet_mode and AudioManager:
+							AudioManager.play_pet_emotion(self, "sing" if randf() < 0.4 else "giggle")
+			elif is_instance_valid(egg_warm_target):
+				var to_egg = egg_warm_target.global_position - global_position
+				var dist_e = to_egg.length()
+				if dist_e > base_radius + 36.0:
+					center_vel = lerp(center_vel, to_egg.normalized() * 80.0, 0.14)
+					look_dir = to_egg.normalized() if dist_e > 1.0 else look_dir
+				else:
+					center_vel = lerp(center_vel, Vector2.ZERO, 0.25)
+					look_dir = to_egg.normalized() if dist_e > 1.0 else look_dir
+					visual_squash = Vector2(1.0 + sin(state_timer * 3.5) * 0.05, 1.0 - sin(state_timer * 3.5) * 0.05)
+					if egg_warm_target.has_method("apply_warmth"):
+						egg_warm_target.call("apply_warmth", delta * 3.0)
+					baby_cuddle_fx_timer += delta
+					if baby_cuddle_fx_timer >= 2.0:
+						baby_cuddle_fx_timer = 0.0
+						spawn_fx_particle("heart" if randf() < 0.6 else "sparkle", 1)
 
 		State.PLAY_WITH_PET:
 			if is_instance_valid(partner_pet):
@@ -2114,13 +2240,10 @@ func _calculate_limbs(speed_factor: float) -> Array:
 	var num_l = active_breed.num_limbs
 	
 	for l_idx in range(num_l):
-		# Determine attachment segment and side
-		var seg_idx = 1 # Default front limbs attachment (chest)
+		# Determine attachment segment and side (supports 2, 4, or 6 legs!)
+		var seg_idx = 1 + int(l_idx / 2)
 		var is_left = (l_idx % 2 == 0)
 		var side_sign = -1.0 if is_left else 1.0
-		
-		if num_l == 4 and l_idx >= 2:
-			seg_idx = 2 # Back limbs (hips)
 			
 		if seg_idx >= segment_positions.size():
 			seg_idx = segment_positions.size() - 1
@@ -2231,23 +2354,41 @@ func _draw():
 		# Shadow under foot (ground shadow)
 		draw_circle(foot_local + Vector2(2, shadow_y_offset + 4), 4.0 * sh_scale, Color(0, 0, 0, 0.18 * sh_opacity))
 
-		# --- Upper limb segment (attachment -> knee) ---
-		var upper_dir = (knee_local - attach_local)
-		var upper_len = upper_dir.length()
-		if upper_len > 0.001:
-			draw_line(attach_local, knee_local, outline_color, 11.0)
-			draw_line(attach_local, knee_local, s_col, 8.0)
-			draw_circle(knee_local, 4.5, outline_color)
-			draw_circle(knee_local, 3.5, s_col)
+		# Draw leg based on genetic leg_segments (1 = stubby, 2 = classic knee, 3 = tall multi-jointed)
+		if leg_segments <= 1:
+			draw_line(attach_local, foot_local, outline_color, 10.5)
+			draw_line(attach_local, foot_local, p_col, 7.5)
+		elif leg_segments >= 3:
+			var j1 = attach_local.linear_interpolate(knee_local, 0.72)
+			var j2 = knee_local.linear_interpolate(foot_local, 0.52) + Vector2(-limb.side * 4.0, 0.0)
+			draw_line(attach_local, j1, outline_color, 10.5)
+			draw_line(attach_local, j1, s_col, 7.5)
+			draw_circle(j1, 4.0, outline_color)
+			draw_circle(j1, 3.0, s_col)
+			draw_line(j1, j2, outline_color, 9.5)
+			draw_line(j1, j2, p_col, 6.5)
+			draw_circle(j2, 3.6, outline_color)
+			draw_circle(j2, 2.6, p_col)
+			draw_line(j2, foot_local, outline_color, 8.5)
+			draw_line(j2, foot_local, p_col, 5.5)
+		else:
+			# --- Upper limb segment (attachment -> knee) ---
+			var upper_dir = (knee_local - attach_local)
+			var upper_len = upper_dir.length()
+			if upper_len > 0.001:
+				draw_line(attach_local, knee_local, outline_color, 11.0)
+				draw_line(attach_local, knee_local, s_col, 8.0)
+				draw_circle(knee_local, 4.5, outline_color)
+				draw_circle(knee_local, 3.5, s_col)
 
-		# --- Lower limb segment (knee -> foot) ---
-		var lower_dir = (foot_local - knee_local)
-		var lower_len = lower_dir.length()
-		if lower_len > 0.001:
-			draw_line(knee_local, foot_local, outline_color, 9.0)
-			draw_line(knee_local, foot_local, p_col, 6.0)
+			# --- Lower limb segment (knee -> foot) ---
+			var lower_dir = (foot_local - knee_local)
+			var lower_len = lower_dir.length()
+			if lower_len > 0.001:
+				draw_line(knee_local, foot_local, outline_color, 9.0)
+				draw_line(knee_local, foot_local, p_col, 6.0)
 
-		# Foot / hand ball
+		# Foot ball
 		draw_circle(foot_local, 5.0, outline_color)
 		draw_circle(foot_local, 4.0, p_col)
 		draw_circle(foot_local + Vector2(-1, -1), 1.5, Color(p_col.r + 0.3, p_col.g + 0.3, p_col.b + 0.3, 0.7))
@@ -2294,6 +2435,9 @@ func _draw():
 			draw_circle(local_pos, r, seg_col)
 			# Procedural pattern on segments
 			_draw_pattern_on_circle(local_pos, r, i)
+			# Rare body emblem on torso segment 1
+			if i == 1 and body_emblem != "none" and body_emblem != "":
+				_draw_body_emblem(local_pos, r)
 			# Highlight (top-left lighter spot for 3D look)
 			draw_circle(local_pos + Vector2(-r * 0.28, -r * 0.28), r * 0.38,
 				Color(seg_col.r + 0.22, seg_col.g + 0.22, seg_col.b + 0.22, 0.55))
@@ -2325,6 +2469,12 @@ func _draw():
 	draw_colored_polygon(local_poly, p_col)
 	# Procedural pattern on head
 	_draw_pattern_on_circle(shake_offset, base_radius * 0.85, 0)
+	# Rare body emblem fallback on head for 1-segment orb pets
+	if segment_positions.size() <= 1 and body_emblem != "none" and body_emblem != "":
+		_draw_body_emblem(shake_offset + Vector2(0, base_radius * 0.32), base_radius * 0.58)
+	# Dedicated arms
+	if has_arms:
+		_draw_arms(shake_offset, p_col, s_col)
 	
 	# 2.1 Draw Head Feature / Horns if present
 	if head_feature != "none":
@@ -2693,6 +2843,91 @@ func _draw_head_feature(shake: Vector2):
 			draw_arc(shake + Vector2(base_radius * 0.6, -base_radius * 0.7), 8.0, -PI*0.8, PI*0.5, 8, h_col, 3.5)
 		"dino_frill":
 			draw_arc(shake + Vector2(0, -base_radius * 0.7), base_radius * 0.7, PI, 2*PI, 10, h_col, 4.0)
+		"crown_spikes":
+			var cr = PoolVector2Array([
+				shake + Vector2(-11.0, -base_radius * 0.76),
+				shake + Vector2(-9.0, -base_radius * 1.38),
+				shake + Vector2(-4.0, -base_radius * 0.96),
+				shake + Vector2(0.0, -base_radius * 1.52),
+				shake + Vector2(4.0, -base_radius * 0.96),
+				shake + Vector2(9.0, -base_radius * 1.38),
+				shake + Vector2(11.0, -base_radius * 0.76)
+			])
+			draw_colored_polygon(cr, h_col)
+			draw_polyline(cr, outline_color, 2.0, true)
+
+func _draw_arms(shake: Vector2, p_col: Color, s_col: Color):
+	var t = OS.get_ticks_msec() * 0.005
+	var wave = sin(t * 2.2) * (9.0 if (current_state == State.DANCING or current_state == State.SEEK_ATTENTION or current_state == State.CUDDLE_BABY) else 3.0)
+	var base_y = 2.0
+	var reach = 14.0 if arm_style == "long" else 10.0
+	for side_sign in [-1.0, 1.0]:
+		var shoulder = shake + Vector2(side_sign * base_radius * 0.85, base_y)
+		var elbow = shoulder + Vector2(side_sign * reach * 0.65, -wave * 0.45 + 3.0)
+		var hand = elbow + Vector2(side_sign * reach * 0.65, -wave)
+		if arm_segments <= 1:
+			hand = shoulder + Vector2(side_sign * reach, -wave)
+			draw_line(shoulder, hand, outline_color, 7.5)
+			draw_line(shoulder, hand, p_col, 4.8)
+		else:
+			draw_line(shoulder, elbow, outline_color, 7.5)
+			draw_line(shoulder, elbow, s_col, 4.8)
+			draw_line(elbow, hand, outline_color, 6.8)
+			draw_line(elbow, hand, p_col, 4.2)
+		match arm_style:
+			"pincer":
+				draw_line(hand, hand + Vector2(side_sign * 5.0, -4.5), outline_color, 3.0)
+				draw_line(hand, hand + Vector2(side_sign * 5.0, 4.5), outline_color, 3.0)
+			"flipper":
+				draw_circle(hand + Vector2(side_sign * 2.0, 0), 5.2, outline_color)
+				draw_circle(hand + Vector2(side_sign * 2.0, 0), 4.0, s_col)
+			_:
+				draw_circle(hand, 4.2, outline_color)
+				draw_circle(hand, 3.2, p_col)
+
+func _draw_body_emblem(center: Vector2, r: float):
+	var ec = emblem_color
+	var sz = clamp(r * 0.48, 5.0, 11.0)
+	match body_emblem:
+		"heart":
+			draw_circle(center + Vector2(-sz * 0.38, -sz * 0.2), sz * 0.42, ec)
+			draw_circle(center + Vector2(sz * 0.38, -sz * 0.2), sz * 0.42, ec)
+			var tri = PoolVector2Array([
+				center + Vector2(-sz * 0.78, -sz * 0.05),
+				center + Vector2(sz * 0.78, -sz * 0.05),
+				center + Vector2(0, sz * 0.85)
+			])
+			draw_colored_polygon(tri, ec)
+		"star":
+			var pts = PoolVector2Array()
+			for i in range(10):
+				var rad = sz if (i % 2 == 0) else sz * 0.45
+				var a = i * PI / 5.0 - PI * 0.5
+				pts.append(center + Vector2(cos(a), sin(a)) * rad)
+			draw_colored_polygon(pts, ec)
+		"polka_dots":
+			draw_circle(center + Vector2(-sz * 0.55, -sz * 0.35), max(2.2, sz * 0.26), ec)
+			draw_circle(center + Vector2(sz * 0.5, -sz * 0.25), max(2.0, sz * 0.22), ec)
+			draw_circle(center + Vector2(0.0, sz * 0.45), max(2.4, sz * 0.28), ec)
+		"lightning":
+			var bolt = PoolVector2Array([
+				center + Vector2(sz * 0.15, -sz * 0.9),
+				center + Vector2(-sz * 0.55, sz * 0.05),
+				center + Vector2(sz * 0.05, sz * 0.05),
+				center + Vector2(-sz * 0.2, sz * 0.9),
+				center + Vector2(sz * 0.55, -sz * 0.1),
+				center + Vector2(-sz * 0.05, -sz * 0.1)
+			])
+			draw_colored_polygon(bolt, ec)
+		"diamond":
+			var dm = PoolVector2Array([
+				center + Vector2(0, -sz * 0.9),
+				center + Vector2(sz * 0.7, 0),
+				center + Vector2(0, sz * 0.9),
+				center + Vector2(-sz * 0.7, 0)
+			])
+			draw_colored_polygon(dm, ec)
+			draw_polyline(dm, Color.white, 1.5, true)
 
 func _draw_cheeks():
 	var c_col = cheek_color
@@ -2811,6 +3046,14 @@ func _draw_pupil_shape(center_pos: Vector2, rad: float, p_color: Color):
 			draw_circle(center_pos, rad * 0.5, p_color)
 			draw_circle(center_pos + Vector2(-3, -2), rad * 0.3, p_color)
 			draw_circle(center_pos + Vector2(3, -2), rad * 0.3, p_color)
+		"star":
+			var sr = rad * 0.75
+			draw_line(center_pos + Vector2(-sr, 0), center_pos + Vector2(sr, 0), p_color, 2.0)
+			draw_line(center_pos + Vector2(0, -sr), center_pos + Vector2(0, sr), p_color, 2.0)
+		"heart":
+			var hr = max(1.6, rad * 0.36)
+			draw_circle(center_pos + Vector2(-hr * 0.65, -hr * 0.3), hr, Color("ec407a"))
+			draw_circle(center_pos + Vector2(hr * 0.65, -hr * 0.3), hr, Color("ec407a"))
 		_: # "round"
 			draw_circle(center_pos, rad * 0.55, p_color)
 
@@ -2942,6 +3185,14 @@ func setup_custom_data(pet_dict: Dictionary):
 	pattern_type = pet_dict.get("pattern_type", "solid")
 	if pet_dict.has("pattern_color"):
 		pattern_color = Color(pet_dict.get("pattern_color"))
+
+	leg_segments = int(clamp(int(pet_dict.get("leg_segments", 2)), 1, 3))
+	has_arms = bool(pet_dict.get("has_arms", false))
+	arm_segments = int(clamp(int(pet_dict.get("arm_segments", 1)), 1, 2))
+	arm_style = String(pet_dict.get("arm_style", "stubby"))
+	body_emblem = String(pet_dict.get("body_emblem", "none"))
+	if pet_dict.has("emblem_color"):
+		emblem_color = Color(pet_dict.get("emblem_color"))
 		
 	pupil_shape = pet_dict.get("pupil_shape", "round")
 	has_cheeks = pet_dict.get("has_cheeks", true)
@@ -3427,6 +3678,12 @@ func get_save_dict() -> Dictionary:
 		"horn_color": horn_color.to_html() if (horn_color is Color) else "ffffaa",
 		"pattern_type": pattern_type,
 		"pattern_color": pattern_color.to_html() if (pattern_color is Color) else "7b1fa2",
+		"leg_segments": leg_segments,
+		"has_arms": has_arms,
+		"arm_segments": arm_segments,
+		"arm_style": arm_style,
+		"body_emblem": body_emblem,
+		"emblem_color": emblem_color.to_html() if (emblem_color is Color) else "ffe066",
 		"pupil_shape": pupil_shape,
 		"has_cheeks": has_cheeks,
 		"cheek_color": cheek_color.to_html() if (cheek_color is Color) else "f48fb1",
