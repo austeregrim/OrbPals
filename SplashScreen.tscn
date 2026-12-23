@@ -1,0 +1,11 @@
+[gd_scene load_steps=3 format=2]
+
+[ext_resource path="res://SplashScreen.gd" type="Script" id=1]
+[ext_resource path="res://OrbPalsLogo.gd" type="Script" id=2]
+
+[node name="SplashScreen" type="CanvasLayer"]
+layer = 100
+script = ExtResource( 1 )
+
+[node name="Logo" type="Node2D" parent="."]
+script = ExtResource( 2 )

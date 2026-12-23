@@ -284,6 +284,68 @@ func play_button_beep():
 		})
 	play_stream(sample_cache["button_beep"], 0.6, 1.0)
 
+func play_splash_jingle():
+	if not sample_cache.has("splash_jingle"):
+		var duration: float = 0.52
+		var total_samples: int = int(duration * SAMPLE_RATE)
+		var bytes = PoolByteArray()
+		bytes.resize(total_samples * 2)
+
+		var notes = [
+			{"start": 0.00, "freq": 523.25, "decay": 0.22}, # C5
+			{"start": 0.08, "freq": 659.25, "decay": 0.22}, # E5
+			{"start": 0.16, "freq": 783.99, "decay": 0.24}, # G5
+			{"start": 0.25, "freq": 1046.50, "decay": 0.26} # C6
+		]
+		var phases = [0.0, 0.0, 0.0, 0.0]
+
+		for i in range(total_samples):
+			var t = float(i) / float(SAMPLE_RATE)
+			var mix_val: float = 0.0
+
+			for n_idx in range(notes.size()):
+				var note = notes[n_idx]
+				var nt = t - note["start"]
+				if nt < 0.0:
+					continue
+				var decay_len = note["decay"]
+				if nt > decay_len + 0.02:
+					continue
+
+				# Slight upward pitch scoop for a bouncy bubble-boing feel
+				var scoop = 1.0 - 0.14 * exp(-nt * 32.0)
+				var freq = note["freq"] * scoop
+				phases[n_idx] += (freq / float(SAMPLE_RATE)) * TAU
+				if phases[n_idx] > TAU:
+					phases[n_idx] -= TAU
+
+				var ph = phases[n_idx]
+				var sine_w = sin(ph)
+				var tri_w = (2.0 / PI) * asin(sin(ph))
+				var wave = lerp(sine_w, tri_w, 0.28)
+
+				var attack = 0.006
+				var env = 0.0
+				if nt < attack:
+					env = nt / attack
+				else:
+					var dt = nt - attack
+					env = max(0.0, 1.0 - (dt / decay_len))
+					env = pow(env, 1.8)
+
+				mix_val += wave * env * 0.42
+
+			mix_val = clamp(mix_val * 0.65, -0.95, 0.95)
+			var int_val = int(clamp(mix_val * 30000.0, -32000.0, 32000.0))
+			if int_val < 0:
+				int_val += 65536
+			bytes.set(i * 2, int_val & 0xFF)
+			bytes.set(i * 2 + 1, (int_val >> 8) & 0xFF)
+
+		sample_cache["splash_jingle"] = create_sample_from_pcm(bytes, false)
+
+	play_stream(sample_cache["splash_jingle"], 0.8, 1.0)
+
 func play_ball_pop():
 	if not sample_cache.has("ball_pop"):
 		sample_cache["ball_pop"] = synthesize_sound({
