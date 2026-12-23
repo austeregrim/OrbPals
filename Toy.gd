@@ -99,6 +99,20 @@ func apply_element(elem_name: String):
 		velocity.y -= 250.0
 
 var drag_history: Array = []
+var is_dropping: bool = false
+var target_landing_y: float = -1.0
+var drop_bounces: int = 0
+
+func start_drop_to(spawn_pos: Vector2, landing_y: float):
+	global_position = spawn_pos
+	target_landing_y = landing_y
+	drop_bounces = 0
+	if toy_type == "ball":
+		is_dropping = false
+		velocity = Vector2(rand_range(-130.0, 130.0), 60.0)
+	else:
+		is_dropping = true
+		velocity = Vector2(rand_range(-20.0, 20.0), 40.0)
 
 func _physics_process(delta):
 	if elemental_timer > 0.0:
@@ -116,6 +130,7 @@ func _physics_process(delta):
 		
 	scale = Vector2.ONE
 	if is_dragging:
+		is_dropping = false
 		var mouse_pos = prev_mouse_pos if prev_mouse_pos != Vector2.ZERO else get_global_mouse_position()
 		var is_mobile = (OS.get_name() == "Android" or OS.has_feature("mobile"))
 		var edge_margin = 35.0 if is_mobile else 20.0
@@ -225,10 +240,7 @@ func _physics_process(delta):
 						velocity = (global_position - pet.global_position).normalized() * velocity.length() * 0.75
 
 		else:
-			# Non-ball toys (Chew, Stuffed Animal, Boombox) remain where placed on screen
-			global_position += velocity * delta
-			velocity *= 0.8
-			
+			# Non-ball toys (Chew, Stuffed Animal, Boombox) drop from top to varied landing spot, then stay placed
 			var vp_size = get_viewport().get_visible_rect().size if get_viewport() else OS.window_size
 			var is_mobile = (OS.get_name() == "Android" or OS.has_feature("mobile"))
 			var margin = 35.0 if is_mobile else max(radius, 25.0)
@@ -236,20 +248,37 @@ func _physics_process(delta):
 			var floor_limit = vp_size.y - margin
 			if main_other and main_other.has_method("get_play_area_bottom"):
 				floor_limit = main_other.call("get_play_area_bottom") - margin
-			
-			if global_position.x < margin:
-				global_position.x = margin
-				velocity.x = 0.0
-			elif global_position.x > vp_size.x - margin:
-				global_position.x = vp_size.x - margin
-				velocity.x = 0.0
+
+			if is_dropping:
+				velocity.y += 380.0 * delta
+				global_position += velocity * delta
+				global_position.x = clamp(global_position.x, margin, vp_size.x - margin)
+				if global_position.y >= target_landing_y:
+					global_position.y = target_landing_y
+					if drop_bounces < 1 and abs(velocity.y) > 80.0:
+						velocity.y = -velocity.y * 0.28
+						velocity.x *= 0.5
+						drop_bounces += 1
+					else:
+						velocity = Vector2.ZERO
+						is_dropping = false
+			else:
+				global_position += velocity * delta
+				velocity *= 0.8
 				
-			if global_position.y < margin:
-				global_position.y = margin
-				velocity.y = 0.0
-			elif global_position.y > floor_limit:
-				global_position.y = floor_limit
-				velocity.y = 0.0
+				if global_position.x < margin:
+					global_position.x = margin
+					velocity.x = 0.0
+				elif global_position.x > vp_size.x - margin:
+					global_position.x = vp_size.x - margin
+					velocity.x = 0.0
+					
+				if global_position.y < margin:
+					global_position.y = margin
+					velocity.y = 0.0
+				elif global_position.y > floor_limit:
+					global_position.y = floor_limit
+					velocity.y = 0.0
 
 	update()
 

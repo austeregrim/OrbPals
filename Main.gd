@@ -53,6 +53,7 @@ var pointer_hold_pos: Vector2 = Vector2.ZERO
 var autosave_timer: float = 0.0
 var _startup_complete: bool = false
 var _last_child_count: int = -1
+var _last_drop_x: float = -1.0
 
 func _ready():
 	# Check Android platform
@@ -725,17 +726,54 @@ func get_all_existing_pet_names() -> Array:
 			names.append(String(egg.pet_data["pet_name"]))
 	return names
 
+func get_varied_drop_plan() -> Dictionary:
+	var vp = get_viewport_rect().size
+	var play_bottom = get_play_area_bottom()
+	var left_limit = 56.0
+	var right_limit = vp.x - 56.0
+	if not is_touch_layout():
+		for entry in side_panels_order:
+			var tid = entry["id"]
+			var p = entry["panel"]
+			if tid != "debug" and is_tab_open(tid) and is_instance_valid(p) and p.visible:
+				right_limit = min(right_limit, p.rect_global_position.x - 42.0)
+	if right_limit < left_limit + 60.0:
+		right_limit = max(left_limit + 60.0, vp.x - 56.0)
+
+	var target_x = rand_range(left_limit, right_limit)
+	for _i in range(5):
+		if _last_drop_x < 0.0 or abs(target_x - _last_drop_x) >= 65.0:
+			break
+		target_x = rand_range(left_limit, right_limit)
+	_last_drop_x = target_x
+
+	var min_y = max(72.0, play_bottom * 0.16)
+	var max_y = max(min_y + 40.0, play_bottom - 55.0)
+	var target_y = rand_range(min_y, max_y)
+	var spawn_x = clamp(target_x + rand_range(-24.0, 24.0), 40.0, max(40.0, vp.x - 40.0))
+	return {
+		"spawn_pos": Vector2(spawn_x, -18.0),
+		"landing_y": target_y,
+		"target_x": target_x
+	}
+
+func _is_dispenser_nozzle_pos(pos: Vector2) -> bool:
+	if pos == Vector2.ZERO:
+		return true
+	if is_instance_valid(dispenser_device):
+		return pos.distance_to(dispenser_device.get_nozzle_global_position()) < 24.0
+	return false
+
 func spawn_egg(pet_data: Dictionary, pos: Vector2 = Vector2.ZERO, start_progress: float = 0.0):
 	var egg = EggScript.new()
 	egg.setup(pet_data, start_progress)
 	if pos == Vector2.ZERO:
-		if is_instance_valid(dispenser_device):
-			pos = dispenser_device.get_nozzle_global_position()
-		else:
-			var vp = get_viewport_rect().size
-			pos = Vector2(vp.x * 0.5, vp.y * 0.28)
+		var plan = get_varied_drop_plan()
+		pos = plan["spawn_pos"]
+		egg.velocity = Vector2(rand_range(-50.0, 50.0), 60.0)
+	else:
+		egg.velocity = Vector2.ZERO
 	egg.global_position = pos
-	egg.velocity = Vector2(rand_range(-40.0, 40.0), -110.0)
 	add_child(egg)
 	active_items.append(egg)
 	active_eggs.append(egg)
@@ -1109,19 +1147,27 @@ func _unhandled_input(event):
 		is_pointer_holding = false
 
 func use_mop_tool(pos: Vector2 = Vector2.ZERO):
-	if pos == Vector2.ZERO:
-		pos = get_global_mouse_position()
 	var MopScene = load("res://MopTool.tscn")
 	if MopScene:
 		var mop = MopScene.instance()
-		mop.global_position = pos
+		if _is_dispenser_nozzle_pos(pos) and mop.has_method("start_drop_to"):
+			var plan = get_varied_drop_plan()
+			mop.call("start_drop_to", plan["spawn_pos"], plan["landing_y"])
+		else:
+			if pos == Vector2.ZERO:
+				pos = get_global_mouse_position()
+			mop.global_position = pos
 		add_child(mop)
 		active_items.append(mop)
 
 func spawn_food(pos: Vector2, is_treat: bool = false):
 	var food = FoodScene.instance()
 	food.is_treat = is_treat
-	food.global_position = pos
+	if _is_dispenser_nozzle_pos(pos) and food.has_method("start_drop_to"):
+		var plan = get_varied_drop_plan()
+		food.call("start_drop_to", plan["spawn_pos"], plan["landing_y"])
+	else:
+		food.global_position = pos
 	add_child(food)
 	active_items.append(food)
 	for p in active_pets:
@@ -1131,7 +1177,11 @@ func spawn_food(pos: Vector2, is_treat: bool = false):
 func spawn_bottle(pos: Vector2):
 	var bottle = FoodScene.instance()
 	bottle.is_bottle = true
-	bottle.global_position = pos
+	if _is_dispenser_nozzle_pos(pos) and bottle.has_method("start_drop_to"):
+		var plan = get_varied_drop_plan()
+		bottle.call("start_drop_to", plan["spawn_pos"], plan["landing_y"])
+	else:
+		bottle.global_position = pos
 	add_child(bottle)
 	active_items.append(bottle)
 	for p in active_pets:
@@ -1142,7 +1192,11 @@ func spawn_bottle(pos: Vector2):
 func spawn_toy(pos: Vector2, toy_type_str: String = "ball"):
 	var toy = ToyScene.instance()
 	toy.toy_type = toy_type_str
-	toy.global_position = pos
+	if _is_dispenser_nozzle_pos(pos) and toy.has_method("start_drop_to"):
+		var plan = get_varied_drop_plan()
+		toy.call("start_drop_to", plan["spawn_pos"], plan["landing_y"])
+	else:
+		toy.global_position = pos
 	add_child(toy)
 	active_items.append(toy)
 	for p in active_pets:
