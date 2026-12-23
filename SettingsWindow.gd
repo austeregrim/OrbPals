@@ -42,6 +42,9 @@ var ui_scale_row: HBoxContainer = null
 var ui_scale_dropdown: OptionButton = null
 var ui_scale_values = ["auto", "100%", "125%", "150%", "175%", "200%"]
 var ui_scale_labels = ["Auto", "100%", "125%", "150%", "175%", "200%"]
+var cozy_night_dropdown: OptionButton = null
+var cozy_night_values = ["auto", "on", "off"]
+var cozy_night_labels = ["Auto (8PM-6AM)", "Always On", "Off"]
 
 func _ready():
 	_ensure_scroll_container()
@@ -197,6 +200,24 @@ func _setup_quiet_and_scale_ui():
 		if vbox.has_node("BtnRow"):
 			vbox.move_child(ui_scale_row, vbox.get_node("BtnRow").get_index())
 
+	if not vbox.has_node("CozyNightRow"):
+		var n_row = HBoxContainer.new()
+		n_row.name = "CozyNightRow"
+		n_row.rect_min_size = Vector2(0, 32)
+		var n_lbl = Label.new()
+		n_lbl.text = "Cozy Night Mood:"
+		n_lbl.rect_min_size = Vector2(140, 0)
+		n_row.add_child(n_lbl)
+		cozy_night_dropdown = OptionButton.new()
+		cozy_night_dropdown.name = "CozyNightDropdown"
+		cozy_night_dropdown.size_flags_horizontal = SIZE_EXPAND_FILL
+		for label in cozy_night_labels:
+			cozy_night_dropdown.add_item(label)
+		n_row.add_child(cozy_night_dropdown)
+		vbox.add_child(n_row)
+		if vbox.has_node("BtnRow"):
+			vbox.move_child(n_row, vbox.get_node("BtnRow").get_index())
+
 
 func toggle_undock():
 	is_undocked = not is_undocked
@@ -317,6 +338,11 @@ func setup_ui():
 		var scale_idx = ui_scale_values.find(Settings.ui_scale_mode)
 		ui_scale_dropdown.selected = scale_idx if scale_idx != -1 else 0
 
+	# 11. Cozy Night Mood
+	if cozy_night_dropdown:
+		var n_idx = cozy_night_values.find(Settings.cozy_night_mode)
+		cozy_night_dropdown.selected = n_idx if n_idx != -1 else 0
+
 func _on_theme_color_changed(color: Color):
 	Settings.theme_color = color
 	Settings.emit_signal("theme_color_changed", color)
@@ -343,6 +369,10 @@ func _on_save_pressed():
 		var s_idx = ui_scale_dropdown.selected
 		if s_idx >= 0 and s_idx < ui_scale_values.size():
 			Settings.ui_scale_mode = ui_scale_values[s_idx]
+	if cozy_night_dropdown:
+		var n_idx = cozy_night_dropdown.selected
+		if n_idx >= 0 and n_idx < cozy_night_values.size():
+			Settings.cozy_night_mode = cozy_night_values[n_idx]
 		
 	if master_slider:
 		Settings.master_volume = master_slider.value

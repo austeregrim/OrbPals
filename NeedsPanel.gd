@@ -16,6 +16,8 @@ onready var wellness_bar = $Panel/Margin/VBox/WellnessRow/WellnessBar
 onready var agitation_label = $Panel/Margin/VBox/AgitationLabel
 onready var tab_ear = $PanelTabEar
 
+const StickerGridScript = preload("res://StickerGrid.gd")
+
 var selected_pet_idx: int = 0
 
 var state_names = [
@@ -23,10 +25,15 @@ var state_names = [
 	"SLEEPING", "AGITATED", "SICK", "RETURNING TO DISPENSER", 
 	"EMERGING FROM DISPENSER", "RELIEVING SELF", "SELF DISPENSE",
 	"WINDOW SIT", "PLAY WITH PET", "DIGGING", "BEGGING",
-	"DANCING", "SEEKING ATTENTION", "CUDDLING BABY"
+	"DANCING", "SEEKING ATTENTION", "CUDDLING BABY", "PEEK-A-BOO"
 ]
 
 var bond_label: Label = null
+var mode_bar: HBoxContainer = null
+var needs_mode_btn: Button = null
+var stickers_mode_btn: Button = null
+var sticker_grid = null
+var active_mode: String = "needs" # "needs" or "stickers"
 
 var is_undocked = false
 var is_dragging = false
@@ -67,6 +74,55 @@ func _ready():
 		bond_label.add_color_override("font_color", Color(1.0, 0.72, 0.88, 1.0))
 		bond_label.text = "Bond: Solo Explorer"
 		vbox.add_child(bond_label)
+
+	if vbox and not vbox.has_node("ModeBar"):
+		mode_bar = HBoxContainer.new()
+		mode_bar.name = "ModeBar"
+		mode_bar.add_constant_override("separation", 6)
+		needs_mode_btn = Button.new()
+		needs_mode_btn.text = "Needs"
+		needs_mode_btn.toggle_mode = true
+		needs_mode_btn.pressed = true
+		needs_mode_btn.size_flags_horizontal = SIZE_EXPAND_FILL
+		needs_mode_btn.rect_min_size = Vector2(0, 32)
+		needs_mode_btn.connect("pressed", self, "_set_mode", ["needs"])
+		mode_bar.add_child(needs_mode_btn)
+
+		stickers_mode_btn = Button.new()
+		stickers_mode_btn.text = "Stickers (0/8)"
+		stickers_mode_btn.toggle_mode = true
+		stickers_mode_btn.pressed = false
+		stickers_mode_btn.size_flags_horizontal = SIZE_EXPAND_FILL
+		stickers_mode_btn.rect_min_size = Vector2(0, 32)
+		stickers_mode_btn.connect("pressed", self, "_set_mode", ["stickers"])
+		mode_bar.add_child(stickers_mode_btn)
+
+		vbox.add_child(mode_bar)
+		vbox.move_child(mode_bar, 0)
+
+	if vbox and not vbox.has_node("StickerGrid"):
+		sticker_grid = StickerGridScript.new()
+		sticker_grid.name = "StickerGrid"
+		sticker_grid.visible = false
+		vbox.add_child(sticker_grid)
+
+func _set_mode(mode: String):
+	if AudioManager: AudioManager.play_button_beep()
+	active_mode = mode
+	if needs_mode_btn: needs_mode_btn.pressed = (mode == "needs")
+	if stickers_mode_btn: stickers_mode_btn.pressed = (mode == "stickers")
+	var show_needs = (mode == "needs")
+	for child in vbox.get_children():
+		if child == mode_bar:
+			child.visible = true
+		elif child == sticker_grid:
+			child.visible = not show_needs
+		else:
+			child.visible = show_needs
+	if not show_needs and is_instance_valid(sticker_grid):
+		var main = get_parent()
+		if main and "milestone_manager" in main and is_instance_valid(main.milestone_manager):
+			sticker_grid.refresh(main.milestone_manager)
 
 func toggle_undock():
 	is_undocked = not is_undocked
@@ -124,6 +180,11 @@ func _clamp_selected_idx():
 func _process(_delta):
 	var main = get_parent()
 	if not main:
+		return
+
+	if stickers_mode_btn and "milestone_manager" in main and is_instance_valid(main.milestone_manager):
+		stickers_mode_btn.text = "Stickers (%d/%d)" % [main.milestone_manager.get_unlocked_count(), main.milestone_manager.get_total_count()]
+	if active_mode == "stickers":
 		return
 		
 	var active_pets = main.get("active_pets")

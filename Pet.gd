@@ -20,7 +20,8 @@ enum State {
 	BEGGING,
 	DANCING,
 	SEEK_ATTENTION,
-	CUDDLE_BABY
+	CUDDLE_BABY,
+	PEEK_A_BOO
 }
 
 signal returned_to_box(breed_name)
@@ -82,6 +83,18 @@ var baby_care_cooldown: float = 0.0
 var cuddle_baby_target = null
 var baby_cuddle_fx_timer: float = 0.0
 var egg_warm_target = null
+
+# Bath/mud, trampoline flip, peek-a-boo & doodle reactions
+var dirtiness: float = 0.0
+var flip_angle: float = 0.0
+var flip_vel: float = 0.0
+var trampoline_bounces: int = 0
+var peek_cooldown: float = 0.0
+var peek_side: int = 1
+var peek_target_y: float = 200.0
+var wet_shake_timer: float = 0.0
+var doodle_react_cooldown: float = 0.0
+var bed_sleep_fx_timer: float = 0.0
 
 # Multi-pet social & digging
 
@@ -425,16 +438,38 @@ func _physics_process(delta):
 	toy_play_cooldown = max(0.0, toy_play_cooldown - delta)
 	social_cooldown = max(0.0, social_cooldown - delta)
 	baby_care_cooldown = max(0.0, baby_care_cooldown - delta)
+	peek_cooldown = max(0.0, peek_cooldown - delta)
+	wet_shake_timer = max(0.0, wet_shake_timer - delta)
+	doodle_react_cooldown = max(0.0, doodle_react_cooldown - delta)
 	ball_giggle_cooldown = max(0.0, ball_giggle_cooldown - delta)
 	pet_rub_emote_timer = max(0.0, pet_rub_emote_timer - delta)
 	if hop_height > 0.0 or hop_vel != 0.0:
 		hop_vel -= 520.0 * delta
 		hop_height += hop_vel * delta
+		if flip_vel != 0.0:
+			flip_angle += flip_vel * delta
 		if hop_height <= 0.0:
 			hop_height = 0.0
+			flip_vel = 0.0
+			flip_angle = 0.0
 			if abs(hop_vel) > 60.0:
 				visual_squash = Vector2(1.18, 0.84)
 			hop_vel = 0.0
+	elif flip_angle != 0.0:
+		flip_angle = lerp(flip_angle, 0.0, clamp(delta * 10.0, 0.0, 1.0))
+	# Pop nearby floating bubbles on contact!
+	var main_bub = get_parent()
+	if main_bub and "active_items" in main_bub and current_state != State.RETURNING_TO_DISPENSER and current_state != State.EMERGING_FROM_DISPENSER:
+		for it in main_bub.active_items:
+			if is_instance_valid(it) and it.get("is_bubble") == true and it.get("is_popped") != true:
+				if global_position.distance_to(it.global_position) < base_radius + float(it.get("radius")) + 10.0:
+					it.call("pop", self)
+					trigger_hop(110.0)
+					if stats:
+						stats.boredom = clamp(stats.boredom + 5.0, 0.0, 100.0)
+						stats.affection = clamp(stats.affection + 3.0, 0.0, 100.0)
+					spawn_fx_particle("sparkle", 2)
+					break
 	visual_squash = visual_squash.linear_interpolate(Vector2.ONE, clamp(delta * 10.0, 0.0, 1.0))
 	_update_fx_particles(delta)
 
@@ -878,8 +913,13 @@ func _input(event):
 	if is_press:
 		var poly = get_click_polygon()
 		var vis_r = base_radius * get_visual_scale()
-		var hit_circle = touch_pos.distance_to(global_position) <= vis_r * 1.45
+		var hit_mult = 2.2 if current_state == State.PEEK_A_BOO else 1.45
+		var hit_circle = touch_pos.distance_to(global_position) <= vis_r * hit_mult
 		if hit_circle or Geometry.is_point_in_polygon(touch_pos, poly):
+			if current_state == State.PEEK_A_BOO:
+				_pop_out_of_peek_a_boo(true)
+				get_tree().set_input_as_handled()
+				return
 			is_pointer_down = true
 			is_dragging = false
 			is_petting_rub = false
@@ -1098,6 +1138,84 @@ func _find_incubating_egg() -> Node2D:
 				closest = item
 	return closest
 
+func _find_cozy_bed() -> Node2D:
+	var main = get_parent()
+	if not main or not ("active_items" in main):
+		return null
+	var closest = null
+	var min_d = 999999.0
+	for item in main.active_items:
+		if is_instance_valid(item) and item.get("toy_type") == "bed":
+			var d = global_position.distance_to(item.global_position)
+			if d < min_d:
+				min_d = d
+				closest = item
+	return closest
+
+func _find_closest_bubble() -> Node2D:
+	var main = get_parent()
+	if not main or not ("active_items" in main):
+		return null
+	var closest = null
+	var min_d = 999999.0
+	for item in main.active_items:
+		if is_instance_valid(item) and item.get("is_bubble") == true and item.get("is_popped") != true:
+			var d = global_position.distance_to(item.global_position)
+			if d < min_d:
+				min_d = d
+				closest = item
+	return closest
+
+func _pop_out_of_peek_a_boo(found_by_player: bool):
+	center_vel = Vector2(-peek_side * 220.0, 0.0)
+	trigger_hop(190.0)
+	peek_cooldown = 35.0
+	if found_by_player:
+		spawn_fx_particle("star", 3)
+		spawn_fx_particle("heart", 2)
+		if stats:
+			stats.affection = clamp(stats.affection + 15.0, 0.0, 100.0)
+			stats.boredom = clamp(stats.boredom + 18.0, 0.0, 100.0)
+		if AudioManager and not Settings.desktop_quiet_mode:
+			AudioManager.play_pet_emotion(self, "giggle")
+		var main_p = get_parent()
+		if main_p and "milestone_manager" in main_p and is_instance_valid(main_p.milestone_manager):
+			main_p.milestone_manager.record_progress("peek_a_boo", 1)
+	_change_state(State.IDLE)
+
+func on_sprayed_water():
+	if wet_shake_timer > 0.0:
+		return
+	var was_muddy = (dirtiness >= 25.0)
+	dirtiness = 0.0
+	wet_shake_timer = 0.9
+	head_shake_timer = 0.6
+	head_shake_intensity = 7.0
+	trigger_hop(130.0)
+	spawn_fx_particle("droplet", 6)
+	spawn_fx_particle("sparkle", 4)
+	if stats:
+		stats.affection = clamp(stats.affection + 12.0, 0.0, 100.0)
+		stats.wellness = clamp(stats.wellness + 10.0, 0.0, 100.0)
+	if AudioManager and not Settings.desktop_quiet_mode:
+		AudioManager.play_pet_emotion(self, "giggle")
+	if was_muddy:
+		var main_m = get_parent()
+		if main_m and "milestone_manager" in main_m and is_instance_valid(main_m.milestone_manager):
+			main_m.milestone_manager.record_progress("squeaky_clean", 1)
+
+func on_doodle_drawn(pos: Vector2):
+	if current_state == State.SLEEPING or current_state == State.SICK or current_state == State.RETURNING_TO_DISPENSER:
+		return
+	if doodle_react_cooldown <= 0.0 and global_position.distance_to(pos) < 260.0:
+		doodle_react_cooldown = 2.0
+		look_dir = (pos - global_position).normalized()
+		trigger_hop(95.0)
+		spawn_fx_particle("star", 1)
+		if stats:
+			stats.curiosity = clamp(stats.curiosity + 5.0, 0.0, 100.0)
+			stats.boredom = clamp(stats.boredom + 4.0, 0.0, 100.0)
+
 func _find_active_boombox() -> Node2D:
 	var main = get_parent()
 	if not main or not ("active_items" in main):
@@ -1136,8 +1254,10 @@ func _find_closest_item(is_food: bool) -> Node2D:
 				# Boomboxes are handled by State.DANCING
 				if t_type == "boombox":
 					continue
-				# Don't kick our own stuffed animal
+				# Don't kick our own stuffed animal or cozy bed
 				if t_type == "stuffed_animal" and item.get("owner_pet_id") == pet_id:
+					continue
+				if t_type == "bed":
 					continue
 				# Toys are always visible across the room (no blind-spot visual_range cutoff!)
 				var d = global_position.distance_to(item.global_position)
@@ -1194,8 +1314,9 @@ func _evaluate_states(delta):
 			return
 
 	# Global state overrides
-	# Sleep override
-	if stats.energy < 15.0 and current_state != State.SLEEPING:
+	# Sleep override (slightly earlier during Cozy Night Mood)
+	var sleep_thresh = 28.0 if (Settings.has_method("is_night_mood_active") and Settings.is_night_mood_active()) else 15.0
+	if stats.energy < sleep_thresh and current_state != State.SLEEPING:
 		_change_state(State.SLEEPING)
 		return
 		
@@ -1296,6 +1417,17 @@ func _evaluate_states(delta):
 					_change_state(State.WANDER)
 			elif not is_infant_stage and not is_adult_stage and state_timer > rand_range(2.0, 4.0):
 				_change_state(State.WANDER)
+			if current_state == State.IDLE:
+				var bub_i = _find_closest_bubble()
+				if is_instance_valid(bub_i):
+					target_item = bub_i
+					toy_session_timer = 0.0
+					_change_state(State.CHASE_ITEM)
+				elif not is_infant_stage and peek_cooldown <= 0.0 and stats.energy >= 35.0 and stats.hunger >= 35.0 and randf() < 0.004:
+					peek_side = -1 if randf() < 0.5 else 1
+					var pb = _get_viewport_bounds()
+					peek_target_y = rand_range(max(80.0, pb.position.y + 80.0), max(120.0, pb.end.y - 90.0))
+					_change_state(State.PEEK_A_BOO)
 			if not is_infant_stage and baby_care_cooldown <= 0.0 and stats.hunger >= 35.0 and stats.energy >= 25.0 and stats.toilet < 75.0 and current_state == State.IDLE:
 				var baby_i = _find_baby_to_cuddle()
 				if is_instance_valid(baby_i) and (randf() < 0.02 or (baby_i.stats and (baby_i.stats.affection < 60.0 or baby_i.stats.energy < 40.0))):
@@ -1366,6 +1498,10 @@ func _evaluate_states(delta):
 			elif (stats.affection >= 65.0 and stats.boredom >= 50.0 and stats.hunger >= 45.0) or state_timer > 18.0:
 				_change_state(State.IDLE)
 
+		State.PEEK_A_BOO:
+			if state_timer > 10.0:
+				_pop_out_of_peek_a_boo(false)
+
 		State.CUDDLE_BABY:
 			if (not is_instance_valid(cuddle_baby_target) and not is_instance_valid(egg_warm_target)) or state_timer > 9.0:
 				baby_care_cooldown = rand_range(18.0, 28.0)
@@ -1400,9 +1536,13 @@ func _evaluate_states(delta):
 				stats.boredom = clamp(stats.boredom + delta * 18.0, 0.0, 100.0)
 				stats.affection = clamp(stats.affection + delta * 10.0, 0.0, 100.0)
 				if main_eval and "active_pets" in main_eval and "relationship_manager" in main_eval and is_instance_valid(main_eval.relationship_manager):
+					var dancers = 1
 					for other_p in main_eval.active_pets:
 						if is_instance_valid(other_p) and other_p != self and other_p.current_state == State.DANCING:
+							dancers += 1
 							main_eval.relationship_manager.modify_relationship(pet_id, other_p.pet_id, delta * 2.0, delta * 0.4)
+					if dancers >= 2 and "milestone_manager" in main_eval and is_instance_valid(main_eval.milestone_manager):
+						main_eval.milestone_manager.record_progress("dance_party", 1)
 
 				
 		State.WINDOW_SIT:
@@ -1635,6 +1775,15 @@ func _update_state_behavior(delta):
 				if AudioManager:
 					AudioManager.play_pet_emotion(self, "whistle" if randf() < 0.5 else "question_huh")
 
+		State.PEEK_A_BOO:
+			var pb = _get_viewport_bounds()
+			var hide_x = (pb.position.x + 6.0) if peek_side < 0 else (pb.end.x - 6.0)
+			var goal = Vector2(hide_x, peek_target_y)
+			global_position = global_position.move_toward(goal, 190.0 * delta)
+			center_vel = Vector2.ZERO
+			look_dir = Vector2(-peek_side, 0.0)
+			visual_squash = Vector2(1.0 + sin(state_timer * 4.0) * 0.04, 1.0 - sin(state_timer * 4.0) * 0.04)
+
 		State.CUDDLE_BABY:
 			if is_instance_valid(cuddle_baby_target):
 				var to_baby = cuddle_baby_target.global_position - global_position
@@ -1779,9 +1928,45 @@ func _update_state_behavior(delta):
 				# Check arrival at item
 				var dist_to_item = global_position.distance_to(target_item.global_position)
 					
+				if target_item.get("is_bubble") == true:
+					if dist_to_item < base_radius + 20.0:
+						target_item.call("pop", self)
+						trigger_hop(110.0)
+						stats.boredom = clamp(stats.boredom + 6.0, 0.0, 100.0)
+						stats.affection = clamp(stats.affection + 3.0, 0.0, 100.0)
+						target_item = null
+						_change_state(State.IDLE)
+					return
+
 				if target_item.get("is_toy") == true:
 					toy_session_timer += delta
 					var t_type = target_item.get("toy_type")
+					if t_type == "trampoline":
+						# --- TRAMPOLINE: BOUNCE HIGHER & FLIP! ---
+						if dist_to_item < base_radius + 28.0:
+							center_vel = lerp(center_vel, Vector2.ZERO, 0.3)
+							if hop_height <= 1.0 and hop_vel <= 0.0:
+								trampoline_bounces += 1
+								trigger_hop(240.0 + min(trampoline_bounces, 3) * 32.0)
+								if trampoline_bounces >= 2:
+									flip_vel = 11.0 * (1.0 if randf() < 0.5 else -1.0)
+								if target_item.has_method("trigger_bounce_flex"):
+									target_item.call("trigger_bounce_flex")
+								if AudioManager:
+									AudioManager.play_ball_bounce(1.15)
+								spawn_fx_particle("star", 2)
+								stats.boredom = clamp(stats.boredom + 10.0, 0.0, 100.0)
+								stats.affection = clamp(stats.affection + 4.0, 0.0, 100.0)
+								var main_tr = get_parent()
+								if main_tr and "milestone_manager" in main_tr and is_instance_valid(main_tr.milestone_manager):
+									main_tr.milestone_manager.record_progress("high_flier", 1)
+								if trampoline_bounces >= 4:
+									trampoline_bounces = 0
+									last_toy_played = target_item
+									toy_play_cooldown = rand_range(12.0, 20.0)
+									target_item = null
+									_change_state(State.IDLE)
+						return
 					if t_type == "chew":
 						# --- CHEW TOY: GNAW & SHAKE ---
 						if dist_to_item < base_radius + 24.0:
@@ -1850,8 +2035,33 @@ func _update_state_behavior(delta):
 					_change_state(State.IDLE)
 				
 		State.SLEEPING:
-			# Wake up slowly (slower energy recovery rate: 7.5/sec -> ~13.3 sec full sleep)
-			stats.energy = clamp(stats.energy + delta * 7.5, 0.0, 100.0)
+			# Cozy bed gives 2x faster energy recovery & group nap milestone!
+			var near_bed = false
+			var bed = _find_cozy_bed()
+			if is_instance_valid(bed):
+				var bd = global_position.distance_to(bed.global_position)
+				if bd <= 62.0:
+					near_bed = true
+					center_vel = Vector2.ZERO
+				elif stats.energy < 95.0:
+					center_vel = lerp(center_vel, (bed.global_position - global_position).normalized() * 65.0, 0.12)
+			if near_bed:
+				stats.energy = clamp(stats.energy + delta * 15.0, 0.0, 100.0)
+				stats.affection = clamp(stats.affection + delta * 5.0, 0.0, 100.0)
+				bed_sleep_fx_timer += delta
+				if bed_sleep_fx_timer >= 2.2:
+					bed_sleep_fx_timer = 0.0
+					spawn_fx_particle("zzz" if randf() < 0.6 else "heart", 1)
+				var main_sl = get_parent()
+				if main_sl and "active_pets" in main_sl and "milestone_manager" in main_sl and is_instance_valid(main_sl.milestone_manager):
+					var bed_sleepers = 0
+					for op in main_sl.active_pets:
+						if is_instance_valid(op) and op.current_state == State.SLEEPING and op.global_position.distance_to(bed.global_position) <= 68.0:
+							bed_sleepers += 1
+					if bed_sleepers >= 2:
+						main_sl.milestone_manager.record_progress("group_nap", 1)
+			else:
+				stats.energy = clamp(stats.energy + delta * 7.5, 0.0, 100.0)
 			
 			# Trigger 1: Wake up automatically when energy is fully recovered!
 			if stats.energy >= 100.0:
@@ -2316,7 +2526,7 @@ func _draw():
 	var s = get_visual_scale()
 	var final_scale = Vector2(transition_scale * s * visual_squash.x, transition_scale * s * visual_squash.y)
 	var hop_offset = Vector2(0, -hop_height)
-	draw_set_transform(hop_offset, 0.0, final_scale)
+	draw_set_transform(hop_offset, flip_angle, final_scale)
 
 
 		
@@ -2505,11 +2715,17 @@ func _draw():
 		draw_colored_polygon(hl_poly, Color(p_col.r + 0.2, p_col.g + 0.2, p_col.b + 0.2, 0.35))
 	
 	# Draw face elements on the head (offset by shake)
-	draw_set_transform(hop_offset + shake_offset, 0.0, final_scale)
+	draw_set_transform(hop_offset + shake_offset, flip_angle, final_scale)
 	_draw_eyes()
 	_draw_mouth()
 	if has_cheeks or is_petting_rub:
 		_draw_cheeks()
+	if dirtiness >= 35.0:
+		# Cute mud smudges inviting a bath with the spray bottle!
+		var mud_col = Color(0.36, 0.24, 0.14, 0.72)
+		draw_circle(shake_offset + Vector2(-base_radius * 0.35, -base_radius * 0.28), 4.5, mud_col)
+		draw_circle(shake_offset + Vector2(base_radius * 0.3, base_radius * 0.2), 3.8, mud_col)
+		draw_circle(shake_offset + Vector2(0.0, -base_radius * 0.42), 3.0, mud_col)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2(transition_scale * s, transition_scale * s))
 	_draw_fx_particles()
 	_draw_thought_bubble()
@@ -2554,6 +2770,8 @@ func spawn_fx_particle(ptype: String, count: int = 1):
 			col = Color("b197fc")
 		elif ptype == "crumb":
 			col = Color("d7a86e")
+		elif ptype == "droplet":
+			col = Color("4fc3f7")
 		fx_particles.append({
 			"type": ptype,
 			"pos": Vector2(rand_range(-14.0, 14.0), -base_radius * 0.9),
@@ -2595,6 +2813,9 @@ func _draw_fx_particles():
 				draw_line(p + Vector2(-3, -3), p + Vector2(3, -3), c, 1.8)
 				draw_line(p + Vector2(3, -3), p + Vector2(-3, 3), c, 1.8)
 				draw_line(p + Vector2(-3, 3), p + Vector2(3, 3), c, 1.8)
+			"droplet":
+				draw_circle(p + Vector2(0, 1.5), 2.8, c)
+				draw_colored_polygon(PoolVector2Array([p + Vector2(-2.5, 1), p + Vector2(2.5, 1), p + Vector2(0, -4.5)]), c)
 			"star", "sparkle", _:
 				draw_line(p + Vector2(-4, 0), p + Vector2(4, 0), c, 1.8)
 				draw_line(p + Vector2(0, -4), p + Vector2(0, 4), c, 1.8)
@@ -3199,6 +3420,7 @@ func setup_custom_data(pet_dict: Dictionary):
 	body_emblem = String(pet_dict.get("body_emblem", "none"))
 	if pet_dict.has("emblem_color"):
 		emblem_color = Color(pet_dict.get("emblem_color"))
+	dirtiness = clamp(float(pet_dict.get("dirtiness", 0.0)), 0.0, 100.0)
 		
 	pupil_shape = pet_dict.get("pupil_shape", "round")
 	has_cheeks = pet_dict.get("has_cheeks", true)
@@ -3402,6 +3624,7 @@ func _on_digging_complete():
 		return
 		
 	# 1. Spawn DigHole
+	dirtiness = clamp(dirtiness + 35.0, 0.0, 100.0)
 	var DigHoleScene = load("res://DigHole.tscn")
 	if DigHoleScene:
 		var hole = DigHoleScene.instance()
@@ -3424,6 +3647,8 @@ func _on_digging_complete():
 			main.add_child(dig_item)
 			if "active_items" in main:
 				main.active_items.append(dig_item)
+			if "milestone_manager" in main and is_instance_valid(main.milestone_manager):
+				main.milestone_manager.record_progress("treasure_hunter", 1)
 				
 			# 3. Check pet learning for auto-collecting into inventory
 			if stats and stats.knows_inventory >= 1.0:
@@ -3493,6 +3718,7 @@ func _update_poop_proximity(delta: float):
 				poop_nearby = true
 				break
 	if poop_nearby:
+		dirtiness = clamp(dirtiness + 8.0 * delta, 0.0, 100.0)
 		poop_proximity_timer += delta
 		if poop_proximity_timer >= 20.0:
 			# Cozy mild wellness drain when sitting near poop
@@ -3692,6 +3918,7 @@ func get_save_dict() -> Dictionary:
 		"arm_style": arm_style,
 		"body_emblem": body_emblem,
 		"emblem_color": emblem_color.to_html() if (emblem_color is Color) else "ffe066",
+		"dirtiness": dirtiness,
 		"pupil_shape": pupil_shape,
 		"has_cheeks": has_cheeks,
 		"cheek_color": cheek_color.to_html() if (cheek_color is Color) else "f48fb1",

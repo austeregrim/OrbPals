@@ -30,6 +30,7 @@ var repair_tap_count: int = 0
 # Juice & gesture timers
 var squeak_anim_timer: float = 0.0
 var chew_wiggle_timer: float = 0.0
+var bounce_flex: float = 0.0
 var press_pos: Vector2 = Vector2.ZERO
 var press_time: float = 0.0
 var was_dragged: bool = false
@@ -84,6 +85,19 @@ func _ready():
 		gravity = 0.0
 		bounce = 0.0
 		velocity = Vector2.ZERO
+	elif toy_type == "trampoline":
+		radius = 28.0
+		gravity = 0.0
+		bounce = 0.0
+		velocity = Vector2.ZERO
+	elif toy_type == "bed":
+		radius = 30.0
+		gravity = 0.0
+		bounce = 0.0
+		velocity = Vector2.ZERO
+
+func trigger_bounce_flex():
+	bounce_flex = 1.0
 
 func apply_element(elem_name: String):
 	elemental_state = elem_name
@@ -127,6 +141,8 @@ func _physics_process(delta):
 		squeak_anim_timer = max(0.0, squeak_anim_timer - delta)
 	if chew_wiggle_timer > 0.0:
 		chew_wiggle_timer = max(0.0, chew_wiggle_timer - delta)
+	if bounce_flex > 0.0:
+		bounce_flex = max(0.0, bounce_flex - delta * 4.5)
 		
 	scale = Vector2.ONE
 	if is_dragging:
@@ -473,6 +489,10 @@ func _draw():
 		_draw_stuffed_animal()
 	elif toy_type == "boombox":
 		_draw_boombox()
+	elif toy_type == "trampoline":
+		_draw_trampoline()
+	elif toy_type == "bed":
+		_draw_cozy_bed()
 
 func _draw_ball():
 	var colors = [Color("e53935"), Color("3949ab"), Color("fdd835"), Color("43a047")]
@@ -576,4 +596,44 @@ func _draw_boombox():
 		# Broken cracks
 		draw_line(Vector2(-10, -8), Vector2(4, 6), Color("e53935"), 2.0)
 		draw_line(Vector2(2, -10), Vector2(-6, 8), Color("e53935"), 1.5)
+
+func _draw_trampoline():
+	var dip = sin(bounce_flex * PI) * 8.0
+	# Legs
+	draw_line(Vector2(-24, 4), Vector2(-26, 20), Color("78909c"), 4.5)
+	draw_line(Vector2(24, 4), Vector2(26, 20), Color("78909c"), 4.5)
+	# Frame rim
+	draw_rect(Rect2(Vector2(-28, -2), Vector2(56, 8)), Color("ffca28"))
+	draw_rect(Rect2(Vector2(-28, -2), Vector2(56, 8)), Color.white, false, 1.8)
+	# Flexing bounce mat
+	var mat = PoolVector2Array([
+		Vector2(-22, -2),
+		Vector2(0, 6 + dip),
+		Vector2(22, -2),
+		Vector2(22, 4 + dip * 0.4),
+		Vector2(-22, 4 + dip * 0.4)
+	])
+	draw_colored_polygon(mat, Color("00acc1"))
+	draw_line(Vector2(-22, -1), Vector2(0, 5 + dip), Color("80deea"), 2.5)
+	draw_line(Vector2(0, 5 + dip), Vector2(22, -1), Color("80deea"), 2.5)
+
+func _draw_cozy_bed():
+	# Soft oval pillow nest
+	var pts = PoolVector2Array()
+	for i in range(20):
+		var a = i * TAU / 20.0
+		pts.append(Vector2(cos(a) * 32.0, sin(a) * 16.0))
+	draw_colored_polygon(pts, Color("9575cd"))
+	var outline = pts
+	outline.append(pts[0])
+	draw_polyline(outline, Color("d1c4e9"), 2.5, true)
+	# Inner plush cushion
+	var inner = PoolVector2Array()
+	for i in range(18):
+		var a = i * TAU / 18.0
+		inner.append(Vector2(cos(a) * 24.0, sin(a) * 11.0 + 1.0))
+	draw_colored_polygon(inner, Color("ede7f6"))
+	# Cute little folded blanket stripe
+	draw_rect(Rect2(Vector2(-18, -3), Vector2(36, 9)), Color("f48fb1"))
+	draw_line(Vector2(-18, -3), Vector2(18, -3), Color("fce4ec"), 2.0)
 

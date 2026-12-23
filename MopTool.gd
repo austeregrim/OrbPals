@@ -88,6 +88,8 @@ func _clean_messes_in_radius():
 		return
 		
 	var clean_radius = radius * 1.8
+	if "doodle_canvas" in main and is_instance_valid(main.doodle_canvas):
+		main.doodle_canvas.erase_in_radius(global_position, clean_radius * 1.4)
 	var items_to_remove = []
 	for item in main.active_items:
 		if is_instance_valid(item) and item != self:

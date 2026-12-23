@@ -4,6 +4,9 @@ signal tab_clicked(tab_id)
 signal spawn_food(pos, is_treat)
 signal spawn_bottle(pos)
 signal spawn_toy(pos)
+signal spawn_bubble_wand(pos)
+signal spawn_crayon(pos)
+signal spawn_spray_bottle(pos)
 signal use_mop_tool
 signal summon_pet(pet_info)
 signal recall_pet(pet_info)
@@ -21,6 +24,7 @@ onready var tab_ear = $PanelTabEar
 onready var roster_vbox = $Panel/Margin/VBox/RosterScroll/RosterVBox
 
 const PetPortraitScript = preload("res://PetPortrait.gd")
+const ToolIconScript = preload("res://ToolIcon.gd")
 
 onready var roster_scroll = $Panel/Margin/VBox/RosterScroll
 
@@ -28,6 +32,11 @@ var bottle_btn = null
 var chew_btn = null
 var stuffie_btn = null
 var boombox_btn = null
+var spray_btn = null
+var bed_btn = null
+var bubble_btn = null
+var tramp_btn = null
+var crayon_btn = null
 
 var is_undocked = false
 var is_dragging = false
@@ -88,7 +97,7 @@ func _ready():
 
 	if vbox and vbox.has_node("ItemRow"):
 		var item_row = vbox.get_node("ItemRow")
-		item_row.add_constant_override("separation", 6)
+		item_row.add_constant_override("separation", 4)
 		bottle_btn = Button.new()
 		bottle_btn.name = "BottleBtn"
 		_setup_icon_btn(bottle_btn, "res://assets/food_bottle.png", "Dispense Feeding Bottle")
@@ -96,12 +105,24 @@ func _ready():
 		item_row.add_child(bottle_btn)
 		item_row.move_child(bottle_btn, 1)
 
+		spray_btn = Button.new()
+		spray_btn.name = "SprayBtn"
+		_setup_vector_icon_btn(spray_btn, "spray", "Bath Spray Bottle")
+		spray_btn.connect("pressed", self, "_on_spray_pressed")
+		item_row.add_child(spray_btn)
+
+		bed_btn = Button.new()
+		bed_btn.name = "BedBtn"
+		_setup_vector_icon_btn(bed_btn, "bed", "Cozy Pillow Bed")
+		bed_btn.connect("pressed", self, "_on_bed_pressed")
+		item_row.add_child(bed_btn)
+
 		var item_row2 = HBoxContainer.new()
 		item_row2.name = "ItemRow2"
 		item_row2.rect_min_size = Vector2(0, 46)
-		item_row2.add_constant_override("separation", 6)
+		item_row2.add_constant_override("separation", 4)
 
-		# Move BallBtn to Row 2 (Toys) for a balanced 4x2 Care / Toys toolbar!
+		# Move BallBtn to Row 2 (Toys)
 		if ball_btn and ball_btn.get_parent() == item_row:
 			item_row.remove_child(ball_btn)
 			item_row2.add_child(ball_btn)
@@ -123,6 +144,24 @@ func _ready():
 		_setup_icon_btn(boombox_btn, "res://assets/toy_radio.png", "Dispense Music Boombox")
 		boombox_btn.connect("pressed", self, "_on_boombox_pressed")
 		item_row2.add_child(boombox_btn)
+
+		bubble_btn = Button.new()
+		bubble_btn.name = "BubbleBtn"
+		_setup_vector_icon_btn(bubble_btn, "bubble_wand", "Bubble Wand")
+		bubble_btn.connect("pressed", self, "_on_bubble_pressed")
+		item_row2.add_child(bubble_btn)
+
+		tramp_btn = Button.new()
+		tramp_btn.name = "TrampBtn"
+		_setup_vector_icon_btn(tramp_btn, "trampoline", "Bouncy Trampoline")
+		tramp_btn.connect("pressed", self, "_on_tramp_pressed")
+		item_row2.add_child(tramp_btn)
+
+		crayon_btn = Button.new()
+		crayon_btn.name = "CrayonBtn"
+		_setup_vector_icon_btn(crayon_btn, "crayon", "Doodle Crayon")
+		crayon_btn.connect("pressed", self, "_on_crayon_pressed")
+		item_row2.add_child(crayon_btn)
 
 		vbox.add_child(item_row2)
 		vbox.move_child(item_row2, item_row.get_index() + 1)
@@ -187,14 +226,37 @@ func _ready():
 
 func _setup_icon_btn(btn: Button, icon_path: String, tooltip: String):
 	if btn:
-		btn.rect_min_size = Vector2(46, 46)
+		btn.rect_min_size = Vector2(40, 46)
 		btn.size_flags_horizontal = SIZE_EXPAND_FILL
-		btn.expand_icon = true
 		btn.text = ""
+		btn.icon = null
 		btn.hint_tooltip = tooltip
 		var tex = _load_texture_robust(icon_path)
 		if tex:
-			btn.icon = tex
+			var tr = TextureRect.new()
+			tr.name = "CenteredIcon"
+			tr.texture = tex
+			tr.expand = true
+			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			tr.anchor_right = 1.0
+			tr.anchor_bottom = 1.0
+			tr.margin_left = 7
+			tr.margin_top = 7
+			tr.margin_right = -7
+			tr.margin_bottom = -7
+			btn.add_child(tr)
+
+func _setup_vector_icon_btn(btn: Button, kind: String, tooltip: String):
+	if btn:
+		btn.rect_min_size = Vector2(40, 46)
+		btn.size_flags_horizontal = SIZE_EXPAND_FILL
+		btn.text = ""
+		btn.hint_tooltip = tooltip
+		var ic = ToolIconScript.new()
+		ic.name = "ToolIcon"
+		ic.setup(kind)
+		btn.add_child(ic)
 
 func set_manage_mode(enabled: bool):
 	manage_mode = enabled
@@ -482,6 +544,26 @@ func _on_stuffie_pressed():
 func _on_boombox_pressed():
 	if AudioManager: AudioManager.play_button_beep()
 	emit_signal("spawn_toy", get_nozzle_global_position(), "boombox")
+
+func _on_spray_pressed():
+	if AudioManager: AudioManager.play_button_beep()
+	emit_signal("spawn_spray_bottle", get_nozzle_global_position())
+
+func _on_bed_pressed():
+	if AudioManager: AudioManager.play_button_beep()
+	emit_signal("spawn_toy", get_nozzle_global_position(), "bed")
+
+func _on_bubble_pressed():
+	if AudioManager: AudioManager.play_button_beep()
+	emit_signal("spawn_bubble_wand", get_nozzle_global_position())
+
+func _on_tramp_pressed():
+	if AudioManager: AudioManager.play_button_beep()
+	emit_signal("spawn_toy", get_nozzle_global_position(), "trampoline")
+
+func _on_crayon_pressed():
+	if AudioManager: AudioManager.play_button_beep()
+	emit_signal("spawn_crayon", get_nozzle_global_position())
 
 func _on_recall_all_pressed():
 	if AudioManager: AudioManager.play_button_beep()
