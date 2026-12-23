@@ -9,6 +9,11 @@ func _ready():
 	if get_viewport():
 		get_viewport().connect("size_changed", self, "_update_layout")
 
+	# Wait 2 frames so Android launcher splash clears and STRETCH_MODE_2D settles
+	yield(get_tree(), "idle_frame")
+	yield(get_tree(), "idle_frame")
+	_update_layout()
+
 	if AudioManager and AudioManager.has_method("play_splash_jingle"):
 		AudioManager.play_splash_jingle()
 
@@ -25,7 +30,8 @@ func _update_layout():
 	var vp = get_viewport()
 	if not vp:
 		return
-	var vp_size = vp.size
+	# Use get_visible_rect().size (logical stretched coords), NOT vp.size (raw physical pixels!)
+	var vp_size = vp.get_visible_rect().size
 	if vp_size.x <= 0 or vp_size.y <= 0:
 		return
 
@@ -45,7 +51,7 @@ func _update_layout():
 			center_vp = Vector2(local_px.x * ratio.x, local_px.y * ratio.y)
 			target_screen_vp_w = screen_size.x * ratio.x
 
-	var desired_width = min(target_screen_vp_w * 0.78, 720.0)
+	var desired_width = min(target_screen_vp_w * 0.84, 720.0)
 	var logo_scale = clamp(desired_width / 500.0, 0.45, 1.25)
 	logo.scale = Vector2(logo_scale, logo_scale)
 	# Baseline is y = 0 and letter centers sit around y = -48

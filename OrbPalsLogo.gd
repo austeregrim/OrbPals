@@ -3,7 +3,7 @@ extends Node2D
 signal animation_finished
 
 export(bool) var icon_only: bool = false
-export(float) var total_duration: float = 1.0
+export(float) var total_duration: float = 1.4
 
 var elapsed: float = 0.0
 var is_playing: bool = false
@@ -40,7 +40,9 @@ func set_static_pose():
 func _process(delta):
 	if not is_playing:
 		return
-	elapsed += delta
+	# Clamp delta so Android cold-start frame spikes never skip past the animation
+	var safe_delta = min(delta, 0.05)
+	elapsed += safe_delta
 	if elapsed >= total_duration:
 		elapsed = total_duration
 		is_playing = false
@@ -215,7 +217,7 @@ func _draw():
 	if _letters.empty():
 		_build_letters()
 
-	var t = 0.56 if static_mode else elapsed
+	var t = 0.56 if static_mode else clamp(elapsed / max(0.01, total_duration), 0.0, 1.0)
 
 	if icon_only:
 		var o_def = _letters[0]
