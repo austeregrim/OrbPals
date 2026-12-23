@@ -7,6 +7,13 @@ signal tab_clicked(tab_id)
 
 var pet_ref = null
 var selected_pet_idx: int = 0
+var state_names = [
+	"IDLE", "WANDER", "CHASE_CURSOR", "CHASE_ITEM", "EATING",
+	"SLEEPING", "AGITATED", "SICK", "RETURNING",
+	"EMERGING", "RELIEVING SELF", "SELF DISPENSE",
+	"WINDOW SIT", "PLAY WITH PET", "DIGGING", "BEGGING",
+	"DANCING", "SEEKING ATTENTION"
+]
 
 onready var prev_pet_btn = $Panel/Margin/VBox/PetSelectorRow/PrevBtn
 onready var next_pet_btn = $Panel/Margin/VBox/PetSelectorRow/NextBtn
@@ -235,7 +242,8 @@ func update_ui_from_stats():
 
 	var stats = pet_ref.stats
 	pet_title_label.text = "Pet: %s" % pet_ref.pet_name
-	state_label.text = "State: %d" % pet_ref.current_state
+	var s_idx = pet_ref.current_state
+	state_label.text = "State: %s" % (state_names[s_idx] if s_idx >= 0 and s_idx < state_names.size() else str(s_idx))
 	hunger_slider.value = stats.hunger
 	hunger_label.text = "Hunger: %.0f%%" % stats.hunger
 	boredom_slider.value = stats.boredom
