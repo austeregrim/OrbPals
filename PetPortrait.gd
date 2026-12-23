@@ -2,9 +2,11 @@ extends Control
 
 var pet_info: Dictionary = {}
 
-func setup(info: Dictionary):
+func setup(info: Dictionary, size_px: float = 56.0):
 	pet_info = info
-	rect_min_size = Vector2(48, 48)
+	rect_min_size = Vector2(size_px, size_px)
+	rect_size = Vector2(size_px, size_px)
+	size_flags_horizontal = SIZE_SHRINK_CENTER
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	update()
 

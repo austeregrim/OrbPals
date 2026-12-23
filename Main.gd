@@ -52,6 +52,7 @@ var pointer_hold_start_time: float = 0.0
 var pointer_hold_pos: Vector2 = Vector2.ZERO
 var autosave_timer: float = 0.0
 var _startup_complete: bool = false
+var _last_child_count: int = -1
 
 func _ready():
 	# Check Android platform
@@ -249,7 +250,7 @@ func _reposition_all_side_panels(animated: bool = false):
 		return
 
 	var pref_sizes = {
-		"dispenser": Vector2(330, 320),
+		"dispenser": Vector2(370, 500),
 		"needs": Vector2(260, 260),
 		"genetics": Vector2(460, 540),
 		"inventory": Vector2(360, 360),
@@ -292,7 +293,7 @@ func _reposition_all_side_panels(animated: bool = false):
 				continue
 
 			var pref = pref_sizes.get(tab_id, Vector2(320, 320))
-			var panel_h = min(pref.y * 1.15, available_h * 0.68)
+			var panel_h = min(pref.y * 1.15, available_h * 0.72)
 			panel_h = max(panel_h, 200.0)
 			panel_h = min(panel_h, available_h)
 
@@ -320,8 +321,7 @@ func _reposition_all_side_panels(animated: bool = false):
 				panel.rect_global_position = target_pos
 				panel.visible = false
 
-		if is_instance_valid(touch_dock):
-			touch_dock.raise()
+		_ensure_ui_on_top()
 		return
 
 	# --- Desktop / Tablet side-tabs mode ---
@@ -414,12 +414,26 @@ func _reposition_all_side_panels(animated: bool = false):
 		else:
 			panel.rect_global_position = target_pos
 
-	# Raise all open panels so active open panels sit in front
+	# Raise all open panels so active open panels sit in front of world items & closed panels
+	_ensure_ui_on_top()
+
+func _ensure_ui_on_top():
+	if is_instance_valid(playpen_bg):
+		move_child(playpen_bg, 0)
+	for entry in side_panels_order:
+		var tid = entry["id"]
+		var p = entry["panel"]
+		if is_instance_valid(p) and not is_tab_open(tid):
+			p.raise()
 	for entry in side_panels_order:
 		var tid = entry["id"]
 		var p = entry["panel"]
 		if is_instance_valid(p) and is_tab_open(tid):
 			p.raise()
+	if is_instance_valid(touch_dock) and touch_dock.visible:
+		touch_dock.raise()
+	if is_instance_valid(trash_can):
+		trash_can.raise()
 
 func schedule_tab_auto_close(tab_name: String, delay: float = 4.0):
 	yield(get_tree().create_timer(delay), "timeout")
@@ -776,6 +790,12 @@ func toggle_debug_panel():
 	toggle_drawer_panel("debug")
 
 func _process(delta):
+	# Keep UI drawers, TouchDock, and TrashCan above newly spawned pets/poops/items
+	var cur_cc = get_child_count()
+	if cur_cc != _last_child_count:
+		_last_child_count = cur_cc
+		_ensure_ui_on_top()
+
 	# Handle long-press pointer walking (only if no pets/items are currently being dragged)
 	if is_pointer_holding and not Input.is_mouse_button_pressed(BUTTON_LEFT):
 		is_pointer_holding = false
