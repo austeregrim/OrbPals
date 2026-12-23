@@ -47,11 +47,32 @@ var undock_btn = null
 
 func _ready():
 	# Do NOT wrap VBox in an outer ScrollContainer — RosterScroll is the sole scroll container!
+	if has_node("Panel"):
+		$Panel.rect_clip_content = true
+
+	if vbox and vbox.has_node("ItemLabel"):
+		vbox.get_node("ItemLabel").visible = false
+
 	if roster_scroll:
 		roster_scroll.scroll_horizontal_enabled = false
 		roster_scroll.size_flags_horizontal = SIZE_EXPAND_FILL
 		roster_scroll.size_flags_vertical = SIZE_EXPAND_FILL
-		roster_scroll.rect_min_size = Vector2(0, 120)
+		roster_scroll.rect_min_size = Vector2(0, 80)
+		# Upgrade RosterVBox into a 3-column Portrait Tile Grid
+		var old_vbox = roster_scroll.get_node_or_null("RosterVBox")
+		if old_vbox:
+			roster_scroll.remove_child(old_vbox)
+			old_vbox.queue_free()
+		var grid = GridContainer.new()
+		grid.name = "RosterGrid"
+		grid.columns = 3
+		grid.add_constant_override("hseparation", 8)
+		grid.add_constant_override("vseparation", 8)
+		grid.size_flags_horizontal = SIZE_EXPAND_FILL
+		grid.size_flags_vertical = SIZE_EXPAND_FILL
+		roster_scroll.add_child(grid)
+		roster_vbox = grid
+
 	_setup_icon_btn(food_btn, "res://assets/food_bowl.png", "Dispense Food Bowl")
 	_setup_icon_btn(cookie_btn, "res://assets/food_treat.png", "Dispense Cookie Treat")
 	_setup_icon_btn(ball_btn, "res://assets/toy_ball.png", "Dispense Bouncy Ball")
@@ -67,6 +88,7 @@ func _ready():
 
 	if vbox and vbox.has_node("ItemRow"):
 		var item_row = vbox.get_node("ItemRow")
+		item_row.add_constant_override("separation", 6)
 		bottle_btn = Button.new()
 		bottle_btn.name = "BottleBtn"
 		_setup_icon_btn(bottle_btn, "res://assets/food_bottle.png", "Dispense Feeding Bottle")
@@ -76,8 +98,13 @@ func _ready():
 
 		var item_row2 = HBoxContainer.new()
 		item_row2.name = "ItemRow2"
-		item_row2.rect_min_size = Vector2(0, 44)
+		item_row2.rect_min_size = Vector2(0, 46)
 		item_row2.add_constant_override("separation", 6)
+
+		# Move BallBtn to Row 2 (Toys) for a balanced 4x2 Care / Toys toolbar!
+		if ball_btn and ball_btn.get_parent() == item_row:
+			item_row.remove_child(ball_btn)
+			item_row2.add_child(ball_btn)
 
 		chew_btn = Button.new()
 		chew_btn.name = "ChewBtn"
@@ -160,9 +187,8 @@ func _ready():
 
 func _setup_icon_btn(btn: Button, icon_path: String, tooltip: String):
 	if btn:
-		var is_touch = (OS.get_name() == "Android" or OS.has_feature("mobile"))
-		var s = 56.0 if is_touch else 44.0
-		btn.rect_min_size = Vector2(s, s)
+		btn.rect_min_size = Vector2(46, 46)
+		btn.size_flags_horizontal = SIZE_EXPAND_FILL
 		btn.expand_icon = true
 		btn.text = ""
 		btn.hint_tooltip = tooltip
@@ -317,80 +343,100 @@ func populate_pet_roster(pet_list: Array):
 		var subtitle = stage if traits.empty() else ("%s • %s" % [stage, traits[0]])
 
 		var card = PanelContainer.new()
-		card.rect_min_size = Vector2(0, 58)
+		card.size_flags_horizontal = SIZE_EXPAND_FILL
+		card.rect_min_size = Vector2(0, 128)
+		card.mouse_filter = Control.MOUSE_FILTER_PASS
 		var card_style = StyleBoxFlat.new()
-		card_style.set_corner_radius_all(8)
+		card_style.set_corner_radius_all(12)
 		card_style.content_margin_left = 6
 		card_style.content_margin_right = 6
-		card_style.content_margin_top = 4
-		card_style.content_margin_bottom = 4
+		card_style.content_margin_top = 8
+		card_style.content_margin_bottom = 6
 		if is_active:
-			card_style.bg_color = Color(0.11, 0.24, 0.16, 0.92)
-			card_style.border_width_left = 3
-			card_style.border_width_top = 1
-			card_style.border_width_right = 1
-			card_style.border_width_bottom = 1
-			card_style.border_color = Color(0.40, 0.90, 0.50, 0.85)
+			card_style.bg_color = Color(0.10, 0.25, 0.16, 0.96)
+			card_style.border_width_left = 2
+			card_style.border_width_top = 2
+			card_style.border_width_right = 2
+			card_style.border_width_bottom = 2
+			card_style.border_color = Color(0.38, 0.92, 0.52, 0.92)
 		else:
-			card_style.bg_color = Color(0.13, 0.15, 0.22, 0.88)
+			card_style.bg_color = Color(0.13, 0.15, 0.23, 0.92)
 			card_style.border_width_left = 1
 			card_style.border_width_top = 1
 			card_style.border_width_right = 1
 			card_style.border_width_bottom = 1
-			card_style.border_color = Color(0.32, 0.38, 0.52, 0.55)
+			card_style.border_color = Color(0.34, 0.40, 0.54, 0.65)
 		card.add_stylebox_override("panel", card_style)
 
-		var hbox = HBoxContainer.new()
-		hbox.add_constant_override("separation", 8)
+		var tile_vbox = VBoxContainer.new()
+		tile_vbox.add_constant_override("separation", 3)
+		tile_vbox.alignment = BoxContainer.ALIGN_CENTER
+		tile_vbox.mouse_filter = Control.MOUSE_FILTER_PASS
 
 		# Live procedural portrait thumbnail!
 		var portrait = PetPortraitScript.new()
 		portrait.name = "PetPortrait"
-		portrait.setup(pet_info)
-		hbox.add_child(portrait)
-
-		var info_vbox = VBoxContainer.new()
-		info_vbox.size_flags_horizontal = SIZE_EXPAND_FILL
-		info_vbox.alignment = BoxContainer.ALIGN_CENTER
+		portrait.setup(pet_info, 56.0)
+		tile_vbox.add_child(portrait)
 
 		var name_lbl = Label.new()
 		name_lbl.text = pname
+		name_lbl.align = Label.ALIGN_CENTER
+		name_lbl.clip_text = true
+		name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		name_lbl.add_color_override("font_color", Color(1.0, 1.0, 1.0, 1.0))
-		info_vbox.add_child(name_lbl)
+		tile_vbox.add_child(name_lbl)
 
 		var stage_lbl = Label.new()
-		stage_lbl.text = subtitle
-		stage_lbl.add_color_override("font_color", Color(0.65, 0.95, 0.72, 0.9) if is_active else Color(0.72, 0.80, 0.95, 0.8))
-		info_vbox.add_child(stage_lbl)
+		stage_lbl.text = stage
+		stage_lbl.align = Label.ALIGN_CENTER
+		stage_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		stage_lbl.add_color_override("font_color", Color(0.65, 0.95, 0.72, 0.88) if is_active else Color(0.72, 0.80, 0.95, 0.72))
+		tile_vbox.add_child(stage_lbl)
 
-		hbox.add_child(info_vbox)
+		# Action pill row
+		var action_row = HBoxContainer.new()
+		action_row.add_constant_override("separation", 4)
+		action_row.mouse_filter = Control.MOUSE_FILTER_PASS
 
-		# Action Button
 		var action_btn = Button.new()
-		action_btn.rect_min_size = Vector2(88, 42)
+		action_btn.size_flags_horizontal = SIZE_EXPAND_FILL
+		action_btn.rect_min_size = Vector2(0, 30)
+		action_btn.mouse_filter = Control.MOUSE_FILTER_PASS
+		var btn_style = StyleBoxFlat.new()
+		btn_style.set_corner_radius_all(8)
+		btn_style.content_margin_top = 4
+		btn_style.content_margin_bottom = 4
 		if is_active:
+			btn_style.bg_color = Color(0.32, 0.24, 0.10, 0.92)
 			action_btn.text = "Recall"
 			action_btn.hint_tooltip = "Send %s back to dispenser" % pname
-			action_btn.add_color_override("font_color", Color(1.0, 0.82, 0.45))
+			action_btn.add_color_override("font_color", Color(1.0, 0.85, 0.45))
 			action_btn.connect("pressed", self, "_on_recall_card_pressed", [pet_info])
 		else:
+			btn_style.bg_color = Color(0.12, 0.30, 0.18, 0.92)
 			action_btn.text = "Call Out"
 			action_btn.hint_tooltip = "Call %s out into room" % pname
-			action_btn.add_color_override("font_color", Color(0.5, 1.0, 0.6))
+			action_btn.add_color_override("font_color", Color(0.55, 1.0, 0.65))
 			action_btn.connect("pressed", self, "_on_summon_card_pressed", [pet_info])
-		hbox.add_child(action_btn)
+		action_btn.add_stylebox_override("normal", btn_style)
+		action_btn.add_stylebox_override("hover", btn_style)
+		action_btn.add_stylebox_override("pressed", btn_style)
+		action_row.add_child(action_btn)
 
 		if manage_mode:
 			var del_btn = Button.new()
 			del_btn.name = "DeleteBtn"
 			del_btn.text = "X"
-			del_btn.rect_min_size = Vector2(38, 42)
+			del_btn.rect_min_size = Vector2(28, 30)
+			del_btn.mouse_filter = Control.MOUSE_FILTER_PASS
 			del_btn.add_color_override("font_color", Color(1.0, 0.35, 0.35))
 			del_btn.hint_tooltip = "Permanently delete/euthanize %s" % pname
 			del_btn.connect("pressed", self, "_on_euthanize_card_pressed", [pet_info])
-			hbox.add_child(del_btn)
+			action_row.add_child(del_btn)
 
-		card.add_child(hbox)
+		tile_vbox.add_child(action_row)
+		card.add_child(tile_vbox)
 		roster_vbox.add_child(card)
 
 func _on_summon_card_pressed(pet_info: Dictionary):
