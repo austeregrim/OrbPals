@@ -62,7 +62,7 @@ func _physics_process(delta):
 
 	scale = Vector2.ONE
 	if is_dragging:
-		var mouse_pos = get_global_mouse_position()
+		var mouse_pos = prev_mouse_pos if prev_mouse_pos != Vector2.ZERO else get_global_mouse_position()
 		global_position = mouse_pos
 		velocity = Vector2.ZERO
 		
@@ -78,7 +78,10 @@ func _physics_process(delta):
 		
 		# Boundary bounce check
 		var vp_size = get_viewport().get_visible_rect().size if get_viewport() else OS.window_size
+		var main_node = get_parent()
 		var floor_y = vp_size.y - radius
+		if main_node and main_node.has_method("get_play_area_bottom"):
+			floor_y = main_node.call("get_play_area_bottom") - radius
 		var ceiling_y = radius
 		var wall_l = radius
 		var wall_r = vp_size.x - radius
@@ -103,11 +106,14 @@ func _physics_process(delta):
 			
 		# Keep within screen boundaries
 		global_position.x = clamp(global_position.x, radius, vp_size.x - radius)
-		global_position.y = clamp(global_position.y, radius, vp_size.y - radius)
+		global_position.y = clamp(global_position.y, radius, floor_y)
 
 	update()
 
 func _input(event):
+	if event is InputEventMouseButton and event.device == -1:
+		return
+
 	var touch_pos = Vector2.ZERO
 	var is_press = false
 	var is_release = false
@@ -118,6 +124,9 @@ func _input(event):
 		is_press = event.pressed
 		is_release = not event.pressed
 		is_right_click = (event.button_index == BUTTON_RIGHT)
+	elif event is InputEventMouseMotion and is_dragging:
+		prev_mouse_pos = event.global_position
+		return
 	elif event is InputEventScreenTouch:
 		touch_pos = event.position
 		is_press = event.pressed
@@ -129,7 +138,9 @@ func _input(event):
 		return
 
 	if is_press:
-		var hit = touch_pos.distance_to(global_position) <= radius * 1.6 * scale.x
+		var is_mobile = (OS.get_name() == "Android" or OS.has_feature("mobile"))
+		var grab_r = max(radius * 2.2, 42.0) if is_mobile else radius * 1.6 * scale.x
+		var hit = touch_pos.distance_to(global_position) <= grab_r
 		if hit:
 			if is_right_click:
 				var menu = ContextMenuScene.instance()

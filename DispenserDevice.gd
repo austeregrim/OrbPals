@@ -31,6 +31,8 @@ var drag_offset = Vector2.ZERO
 var pending_euthanize_pet = null
 
 var available_pets = []
+var manage_mode: bool = false
+var manage_btn: Button = null
 onready var vbox = $Panel/Margin/VBox
 var undock_btn = null
 
@@ -87,6 +89,21 @@ func _ready():
 	if recall_all_btn:
 		recall_all_btn.connect("pressed", self, "_on_recall_all_pressed")
 
+	if vbox and vbox.has_node("PetHeaderRow"):
+		var header_row = vbox.get_node("PetHeaderRow")
+		if not header_row.has_node("ManageBtn"):
+			manage_btn = Button.new()
+			manage_btn.name = "ManageBtn"
+			manage_btn.text = "Manage"
+			manage_btn.toggle_mode = true
+			manage_btn.pressed = false
+			manage_btn.rect_min_size = Vector2(72, 32)
+			manage_btn.hint_tooltip = "Show/hide delete buttons"
+			manage_btn.connect("toggled", self, "_on_manage_toggled")
+			header_row.add_child(manage_btn)
+			if recall_all_btn:
+				header_row.move_child(manage_btn, recall_all_btn.get_index())
+
 	if confirm_dialog:
 		confirm_dialog.connect("confirmed", self, "_on_euthanize_confirmed")
 
@@ -113,13 +130,26 @@ func _ready():
 
 func _setup_icon_btn(btn: Button, icon_path: String, tooltip: String):
 	if btn:
-		btn.rect_min_size = Vector2(44, 44)
+		var is_touch = (OS.get_name() == "Android" or OS.has_feature("mobile"))
+		var s = 56.0 if is_touch else 44.0
+		btn.rect_min_size = Vector2(s, s)
 		btn.expand_icon = true
 		btn.text = ""
 		btn.hint_tooltip = tooltip
 		var tex = _load_texture_robust(icon_path)
 		if tex:
 			btn.icon = tex
+
+func set_manage_mode(enabled: bool):
+	manage_mode = enabled
+	if manage_btn and manage_btn.pressed != enabled:
+		manage_btn.pressed = enabled
+	populate_pet_roster(available_pets)
+
+func _on_manage_toggled(button_pressed: bool):
+	if AudioManager: AudioManager.play_button_beep()
+	manage_mode = button_pressed
+	populate_pet_roster(available_pets)
 
 func _load_texture_robust(path: String) -> Texture:
 	if ResourceLoader.exists(path):
@@ -250,26 +280,28 @@ func populate_pet_roster(pet_list: Array):
 
 		# Action Button
 		var action_btn = Button.new()
-		action_btn.rect_min_size = Vector2(85, 32)
+		action_btn.rect_min_size = Vector2(96, 42)
 		if is_active:
-			action_btn.text = "🏠 Recall"
+			action_btn.text = "Recall"
 			action_btn.hint_tooltip = "Send %s back to dispenser" % pname
 			action_btn.add_color_override("font_color", Color(1.0, 0.8, 0.5))
 			action_btn.connect("pressed", self, "_on_recall_card_pressed", [pet_info])
 		else:
-			action_btn.text = "🟢 Call Out"
+			action_btn.text = "Call Out"
 			action_btn.hint_tooltip = "Call %s out into room" % pname
 			action_btn.add_color_override("font_color", Color(0.5, 1.0, 0.6))
 			action_btn.connect("pressed", self, "_on_summon_card_pressed", [pet_info])
 		hbox.add_child(action_btn)
 
-		var del_btn = Button.new()
-		del_btn.text = "X"
-		del_btn.rect_min_size = Vector2(28, 32)
-		del_btn.add_color_override("font_color", Color(1.0, 0.35, 0.35))
-		del_btn.hint_tooltip = "Permanently delete/euthanize %s" % pname
-		del_btn.connect("pressed", self, "_on_euthanize_card_pressed", [pet_info])
-		hbox.add_child(del_btn)
+		if manage_mode:
+			var del_btn = Button.new()
+			del_btn.name = "DeleteBtn"
+			del_btn.text = "X"
+			del_btn.rect_min_size = Vector2(40, 42)
+			del_btn.add_color_override("font_color", Color(1.0, 0.35, 0.35))
+			del_btn.hint_tooltip = "Permanently delete/euthanize %s" % pname
+			del_btn.connect("pressed", self, "_on_euthanize_card_pressed", [pet_info])
+			hbox.add_child(del_btn)
 
 		card.add_child(hbox)
 		roster_vbox.add_child(card)
@@ -331,8 +363,13 @@ func _on_exit_pressed():
 	get_tree().quit()
 
 func get_nozzle_global_position() -> Vector2:
+	var vp = get_viewport_rect().size if get_viewport() else OS.window_size
+	var main = get_parent()
+	if main and main.has_method("is_touch_layout") and main.call("is_touch_layout"):
+		return Vector2(vp.x * 0.5, vp.y * 0.28)
+
 	var r = $Panel.get_global_rect()
-	if $Panel.visible and r.size.x > 10 and r.position.x >= -50 and r.position.x <= OS.window_size.x:
+	if $Panel.visible and r.size.x > 10 and r.position.x >= -50 and r.position.x <= vp.x:
 		return r.position + Vector2(r.size.x / 2.0, r.size.y + 10.0)
 		
 	if is_instance_valid(tab_ear):
@@ -340,7 +377,7 @@ func get_nozzle_global_position() -> Vector2:
 		if tab_r.size.x > 0:
 			return tab_r.position + Vector2(tab_r.size.x / 2.0, tab_r.size.y / 2.0)
 			
-	return Vector2(clamp(r.position.x + 165.0, 40.0, OS.window_size.x - 40.0), 100.0)
+	return Vector2(clamp(r.position.x + 165.0, 40.0, vp.x - 40.0), 100.0)
 
 func get_panel_rect() -> Rect2:
 	return $Panel.get_global_rect()

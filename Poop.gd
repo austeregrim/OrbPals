@@ -44,7 +44,10 @@ func _physics_process(delta):
 		
 		# Floor bounce
 		var vp_size = get_viewport_rect().size if get_viewport() else OS.window_size
+		var main_node = get_parent()
 		var floor_y = vp_size.y - radius
+		if main_node and main_node.has_method("get_play_area_bottom"):
+			floor_y = main_node.call("get_play_area_bottom") - radius
 		if global_position.y >= floor_y:
 			global_position.y = floor_y
 			velocity.y = -velocity.y * bounce
@@ -59,6 +62,9 @@ func _physics_process(delta):
 	update()
 
 func _input(event):
+	if event is InputEventMouseButton and event.device == -1:
+		return
+
 	var touch_pos = Vector2.ZERO
 	var is_press = false
 	var is_release = false
@@ -69,6 +75,9 @@ func _input(event):
 		is_press = event.pressed
 		is_release = not event.pressed
 		is_right_click = (event.button_index == BUTTON_RIGHT)
+	elif event is InputEventMouseMotion and is_dragging:
+		prev_mouse_pos = event.global_position
+		return
 	elif event is InputEventScreenTouch:
 		touch_pos = event.position
 		is_press = event.pressed
