@@ -51,6 +51,16 @@ export(float) var spoil_time = 300.0 # regular food spoils in 5 minutes
 var ContextMenuScene = preload("res://ContextMenu.tscn")
 
 var drag_history: Array = []
+var is_dropping: bool = false
+var target_landing_y: float = -1.0
+var drop_bounces: int = 0
+
+func start_drop_to(spawn_pos: Vector2, landing_y: float):
+	global_position = spawn_pos
+	target_landing_y = landing_y
+	is_dropping = true
+	drop_bounces = 0
+	velocity = Vector2(rand_range(-22.0, 22.0), 40.0)
 
 func _physics_process(delta):
 	# Process spoiling (treats and bottles never spoil)
@@ -62,6 +72,7 @@ func _physics_process(delta):
 
 	scale = Vector2.ONE
 	if is_dragging:
+		is_dropping = false
 		var mouse_pos = prev_mouse_pos if prev_mouse_pos != Vector2.ZERO else get_global_mouse_position()
 		global_position = mouse_pos
 		velocity = Vector2.ZERO
@@ -70,6 +81,20 @@ func _physics_process(delta):
 		drag_history.append({"pos": mouse_pos, "time": now})
 		while drag_history.size() > 0 and (now - drag_history[0].time) > 0.14:
 			drag_history.remove(0)
+	elif is_dropping:
+		var vp_d = get_viewport().get_visible_rect().size if get_viewport() else OS.window_size
+		velocity.y += gravity * delta
+		global_position += velocity * delta
+		global_position.x = clamp(global_position.x, radius + 8.0, vp_d.x - radius - 8.0)
+		if global_position.y >= target_landing_y:
+			global_position.y = target_landing_y
+			if drop_bounces < 1 and abs(velocity.y) > 80.0:
+				velocity.y = -velocity.y * 0.28
+				velocity.x *= 0.5
+				drop_bounces += 1
+			else:
+				velocity = Vector2.ZERO
+				is_dropping = false
 	else:
 		# Float in space and drift with air friction
 		velocity *= 0.95

@@ -334,6 +334,9 @@ func _find_closest_valid_pet_to_item(item: Node2D) -> Node:
 
 
 func _process_stuffed_animal_retrieval(delta, bounds) -> bool:
+	if current_state == State.RETURNING_TO_DISPENSER or current_state == State.EMERGING_FROM_DISPENSER:
+		stuffie_carry_timer = 0.0
+		return false
 	var main_ref = get_parent()
 	if main_ref and ("active_items" in main_ref):
 		for item in main_ref.active_items:
@@ -558,70 +561,72 @@ func _physics_process(delta):
 			if center_vel.length() > 20.0:
 				weight = clamp(weight - delta * 0.00005, 0.7, 1.3)
 		
-		# Calculate floor / platform landing
-		var platform_y = bounds.end.y - base_radius
-		var main = get_parent()
-		if main and "desktop_window_manager" in main and is_instance_valid(main.desktop_window_manager):
-			var window_rects = main.desktop_window_manager.get_window_rects()
-			for rect in window_rects:
-				if global_position.x >= rect.position.x - base_radius and global_position.x <= rect.end.x + base_radius:
-					var top_y = rect.position.y - base_radius
-					if global_position.y <= rect.position.y + 25 and top_y < platform_y:
-						platform_y = top_y
-						
-		if global_position.y >= platform_y:
-			global_position.y = platform_y
-			if center_vel.y > 0:
+		# Skip floor/wall clamping while smoothly flying back into the dispenser
+		if current_state != State.RETURNING_TO_DISPENSER:
+			# Calculate floor / platform landing
+			var platform_y = bounds.end.y - base_radius
+			var main = get_parent()
+			if main and "desktop_window_manager" in main and is_instance_valid(main.desktop_window_manager):
+				var window_rects = main.desktop_window_manager.get_window_rects()
+				for rect in window_rects:
+					if global_position.x >= rect.position.x - base_radius and global_position.x <= rect.end.x + base_radius:
+						var top_y = rect.position.y - base_radius
+						if global_position.y <= rect.position.y + 25 and top_y < platform_y:
+							platform_y = top_y
+							
+			if global_position.y >= platform_y:
+				global_position.y = platform_y
+				if center_vel.y > 0:
+					center_vel.y = -center_vel.y * bounce_damping
+					if abs(center_vel.y) < 30.0:
+						center_vel.y = 0.0
+						is_falling = false
+					center_vel.x *= 0.8
+					
+			# Center bounds collision (horizontal)
+			var radius = base_radius
+			if global_position.x < bounds.position.x + radius:
+				global_position.x = bounds.position.x + radius
+				center_vel.x = -center_vel.x * bounce_damping
+				stats.agitation += 2.0
+			elif global_position.x > bounds.end.x - radius:
+				global_position.x = bounds.end.x - radius
+				center_vel.x = -center_vel.x * bounce_damping
+				stats.agitation += 2.0
+
+			# Center bounds collision (vertical - fixed indentation so ceiling bounce always runs!)
+			if global_position.y < bounds.position.y + radius:
+				global_position.y = bounds.position.y + radius
 				center_vel.y = -center_vel.y * bounce_damping
+				stats.agitation += 2.0
+			elif global_position.y > bounds.end.y - radius:
+				global_position.y = bounds.end.y - radius
+				center_vel.y = -center_vel.y * bounce_damping
+				# If vertical velocity becomes very small, stop falling
 				if abs(center_vel.y) < 30.0:
 					center_vel.y = 0.0
 					is_falling = false
+				# Friction on floor
 				center_vel.x *= 0.8
 				
-		# Center bounds collision (horizontal)
-		var radius = base_radius
-		if global_position.x < bounds.position.x + radius:
-			global_position.x = bounds.position.x + radius
-			center_vel.x = -center_vel.x * bounce_damping
-			stats.agitation += 2.0
-		elif global_position.x > bounds.end.x - radius:
-			global_position.x = bounds.end.x - radius
-			center_vel.x = -center_vel.x * bounce_damping
-			stats.agitation += 2.0
-
-		# Center bounds collision (vertical - fixed indentation so ceiling bounce always runs!)
-		if global_position.y < bounds.position.y + radius:
-			global_position.y = bounds.position.y + radius
-			center_vel.y = -center_vel.y * bounce_damping
-			stats.agitation += 2.0
-		elif global_position.y > bounds.end.y - radius:
-			global_position.y = bounds.end.y - radius
-			center_vel.y = -center_vel.y * bounce_damping
-			# If vertical velocity becomes very small, stop falling
-			if abs(center_vel.y) < 30.0:
-				center_vel.y = 0.0
-				is_falling = false
-			# Friction on floor
-			center_vel.x *= 0.8
-			
-		# Pet-to-Pet collision avoidance (prevent clipping unless mating)
-		var is_mating = (current_state == State.EATING or current_state == State.SLEEPING) # Placeholder until full mating state is active
-		if not is_mating and main and ("active_pets" in main):
-			for other in main.active_pets:
-				if is_instance_valid(other) and other != self:
-					var p_diff = global_position - other.global_position
-					var p_dist = p_diff.length()
-					var min_p_dist = (base_radius + other.base_radius) * 0.95
-					if p_dist < min_p_dist and p_dist > 0.001:
-						var push_dir = p_diff / p_dist
-						var overlap = min_p_dist - p_dist
-						global_position += push_dir * (overlap * 0.5)
-						other.global_position -= push_dir * (overlap * 0.5)
-						# Soft velocity nudge
-						var rel_vel = center_vel - other.center_vel
-						if rel_vel.dot(push_dir) < 0:
-							center_vel += push_dir * 15.0
-							other.center_vel -= push_dir * 15.0
+			# Pet-to-Pet collision avoidance (skip returning/emerging pets so Recall All never jams!)
+			var is_mating = (current_state == State.EATING or current_state == State.SLEEPING) # Placeholder until full mating state is active
+			if not is_mating and current_state != State.EMERGING_FROM_DISPENSER and main and ("active_pets" in main):
+				for other in main.active_pets:
+					if is_instance_valid(other) and other != self and other.current_state != State.RETURNING_TO_DISPENSER and other.current_state != State.EMERGING_FROM_DISPENSER:
+						var p_diff = global_position - other.global_position
+						var p_dist = p_diff.length()
+						var min_p_dist = (base_radius + other.base_radius) * 0.95
+						if p_dist < min_p_dist and p_dist > 0.001:
+							var push_dir = p_diff / p_dist
+							var overlap = min_p_dist - p_dist
+							global_position += push_dir * (overlap * 0.5)
+							other.global_position -= push_dir * (overlap * 0.5)
+							# Soft velocity nudge
+							var rel_vel = center_vel - other.center_vel
+							if rel_vel.dot(push_dir) < 0:
+								center_vel += push_dir * 15.0
+								other.center_vel -= push_dir * 15.0
 
 	# 5. Simulate outer points (Spring-Mass System)
 	var current_floor_y = bounds.end.y
@@ -1892,15 +1897,16 @@ func _update_state_behavior(delta):
 				center_vel = lerp(center_vel, Vector2.ZERO, 0.2)
 			
 		State.RETURNING_TO_DISPENSER:
-			var dir = (transition_nozzle_pos - global_position).normalized()
 			var dist = global_position.distance_to(transition_nozzle_pos)
-			center_vel = dir * 180.0
+			center_vel = Vector2.ZERO
+			global_position = global_position.move_toward(transition_nozzle_pos, 260.0 * delta)
+			dist = global_position.distance_to(transition_nozzle_pos)
 			
 			# Squeeze scale
 			transition_scale = clamp(dist / 140.0, 0.05, 1.0)
 			
-			# Arrived at nozzle
-			if dist < 6.0:
+			# Arrived at nozzle (or safety timeout guarantees no pet ever gets stuck tiny!)
+			if dist < 18.0 or state_timer > 4.5:
 				var old_breed_name = ""
 				if active_breed:
 					old_breed_name = active_breed.breed_name
@@ -3301,6 +3307,8 @@ func _draw_mouth():
 
 
 func _check_item_collisions():
+	if current_state == State.RETURNING_TO_DISPENSER or current_state == State.EMERGING_FROM_DISPENSER:
+		return
 	var main = get_parent()
 	if not main or not ("active_items" in main):
 		return
