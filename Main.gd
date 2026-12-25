@@ -406,12 +406,16 @@ func _reposition_all_side_panels(animated: bool = false):
 		else:
 			panel.visible = true
 
-		# Show & scale tab ear on desktop
+		# Show & scale tab ear on desktop/tablet, preserving its vertical slot
+		# even when a tall panel is shifted upward to fit shorter viewports
 		if "tab_ear" in panel and is_instance_valid(panel.tab_ear):
 			panel.tab_ear.visible = panel.visible
 			panel.tab_ear.rect_min_size = Vector2(tab_w, tab_h)
-			panel.tab_ear.margin_top = 0.0
-			panel.tab_ear.margin_bottom = tab_h
+			var ear_offset_y = clamp(tab_y - target_y, 0.0, max(0.0, panel_h - tab_h))
+			panel.tab_ear.anchor_top = 0.0
+			panel.tab_ear.anchor_bottom = 0.0
+			panel.tab_ear.margin_top = ear_offset_y
+			panel.tab_ear.margin_bottom = ear_offset_y + tab_h
 			if tab_id == "debug":
 				panel.tab_ear.margin_left = panel_w
 				panel.tab_ear.margin_right = panel_w + tab_w
