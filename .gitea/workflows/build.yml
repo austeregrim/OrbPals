@@ -1,0 +1,364 @@
+name: Build OrbPals (Gitea)
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+      - '[0-9]*.[0-9]*'
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional tag to build and publish as a Gitea Release (e.g. 1.2.1)'
+        required: false
+        default: ''
+        type: string
+
+concurrency:
+  group: gitea-build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && github.event_name != 'release' && inputs.release_tag == '' }}
+
+env:
+  GODOT_RELEASE: "3.6-stable"
+  GODOT_TEMPLATE_DIR: "3.6.stable"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install required CLI tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          MISSING=()
+          for cmd in curl unzip file python3; do
+            command -v "$cmd" >/dev/null 2>&1 || MISSING+=("$cmd")
+          done
+          if [ ${#MISSING[@]} -gt 0 ]; then
+            SUDO=""
+            if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+              SUDO="sudo"
+            fi
+            export DEBIAN_FRONTEND=noninteractive
+            $SUDO apt-get update
+            $SUDO apt-get install -y --no-install-recommends "${MISSING[@]}"
+          fi
+
+      - name: Resolve release tag & bootstrap Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          DISPATCH_TAG="${{ inputs.release_tag }}"
+          if [ "${GITHUB_EVENT_NAME}" = "release" ]; then
+            RELEASE_TAG="${{ github.event.release.tag_name }}"
+          elif [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ] && [ -n "${DISPATCH_TAG}" ]; then
+            RELEASE_TAG="${DISPATCH_TAG}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            RELEASE_TAG="${GITHUB_REF_NAME}"
+          else
+            RELEASE_TAG=""
+          fi
+
+          CI_CACHE="/opt/ci-cache"
+          if [ ! -d "$CI_CACHE" ] || [ ! -w "$CI_CACHE" ]; then
+            CI_CACHE="$HOME/.ci-cache"
+          fi
+          ANDROID_HOME="${CI_CACHE}/android-sdk"
+          mkdir -p "${ANDROID_HOME}/cmdline-tools" "${CI_CACHE}/godot"
+
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "${SDKMANAGER}" ]; then
+            TMP_ZIP="$(mktemp --suffix=.zip)"
+            TMP_DIR="$(mktemp -d)"
+            echo "Downloading Android cmdline-tools..."
+            curl -fsSL -o "${TMP_ZIP}" "https://dl.google.com/android/repository/commandlinetools-linux-17093898_latest.zip"
+            unzip -q -o "${TMP_ZIP}" -d "${TMP_DIR}"
+            rm -rf "${ANDROID_HOME}/cmdline-tools/latest"
+            mv "${TMP_DIR}/cmdline-tools" "${ANDROID_HOME}/cmdline-tools/latest"
+            rm -rf "${TMP_ZIP}" "${TMP_DIR}"
+          fi
+
+          yes | "${SDKMANAGER}" --licenses >/dev/null || true
+
+          PKGS=()
+          [ -d "${ANDROID_HOME}/platform-tools" ] || PKGS+=("platform-tools")
+          [ -d "${ANDROID_HOME}/build-tools/35.0.0" ] || PKGS+=("build-tools;35.0.0")
+          if [ ${#PKGS[@]} -gt 0 ]; then
+            "${SDKMANAGER}" "${PKGS[@]}"
+          fi
+
+          {
+            echo "RELEASE_TAG=${RELEASE_TAG}"
+            echo "CI_CACHE=${CI_CACHE}"
+            echo "ANDROID_HOME=${ANDROID_HOME}"
+            echo "ANDROID_SDK_ROOT=${ANDROID_HOME}"
+          } >> "$GITHUB_ENV"
+          echo "Resolved RELEASE_TAG='${RELEASE_TAG}'"
+
+      - name: Download & cache Godot headless binary and export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          GODOT_CACHE="${CI_CACHE}/godot/${GODOT_RELEASE}"
+          GODOT_BIN="${GODOT_CACHE}/Godot_v${GODOT_RELEASE}_linux_headless.64"
+          CACHED_TEMPLATES="${GODOT_CACHE}/templates"
+          TEMPLATE_DIR="$HOME/.local/share/godot/templates/${GODOT_TEMPLATE_DIR}"
+          mkdir -p "$GODOT_CACHE" "$CACHED_TEMPLATES" "$HOME/.local/share/godot/templates"
+
+          if [ ! -x "$GODOT_BIN" ]; then
+            echo "Downloading Godot ${GODOT_RELEASE} headless binary..."
+            curl -fsSL -o "${RUNNER_TEMP}/godot_headless.zip" \
+              "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux_headless.64.zip"
+            unzip -q -o "${RUNNER_TEMP}/godot_headless.zip" -d "$GODOT_CACHE"
+            chmod +x "$GODOT_BIN"
+            rm -f "${RUNNER_TEMP}/godot_headless.zip"
+          fi
+
+          if [ ! -f "${CACHED_TEMPLATES}/linux_x11_64_release" ]; then
+            echo "Downloading Godot ${GODOT_RELEASE} export templates..."
+            curl -fsSL -o "${RUNNER_TEMP}/templates.tpz" \
+              "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_export_templates.tpz"
+            rm -rf "${RUNNER_TEMP}/templates_extract"
+            unzip -q "${RUNNER_TEMP}/templates.tpz" -d "${RUNNER_TEMP}/templates_extract"
+            mv "${RUNNER_TEMP}/templates_extract/templates/"* "$CACHED_TEMPLATES/"
+            rm -rf "${RUNNER_TEMP}/templates.tpz" "${RUNNER_TEMP}/templates_extract"
+          fi
+
+          rm -rf "$TEMPLATE_DIR"
+          ln -s "$CACHED_TEMPLATES" "$TEMPLATE_DIR"
+          echo "GODOT_BIN=${GODOT_BIN}" >> "$GITHUB_ENV"
+
+      - name: Configure Godot editor settings and debug keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.android" "$HOME/.config/godot"
+          DEBUG_KEYSTORE="$HOME/.android/debug.keystore"
+          if [ ! -f "$DEBUG_KEYSTORE" ]; then
+            keytool -genkeypair -v \
+              -keystore "$DEBUG_KEYSTORE" \
+              -alias androiddebugkey \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -storepass android \
+              -keypass android \
+              -dname "CN=Android Debug,O=Android,C=US"
+          fi
+
+          cat > "$HOME/.config/godot/editor_settings-3.tres" <<EOF
+          [gd_resource type="EditorSettings" format=2]
+
+          [resource]
+          export/android/android_sdk_path = "${ANDROID_HOME}"
+          export/android/java_sdk_path = "${JAVA_HOME}"
+          export/android/debug_keystore = "${DEBUG_KEYSTORE}"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+
+      - name: Configure export_presets.cfg for CI
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_USER: ${{ secrets.ANDROID_KEYSTORE_USER }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          python3 - <<'PY'
+          import base64
+          import os
+          import re
+
+          preset_path = "export_presets.cfg"
+          with open(preset_path, "r", encoding="utf-8") as f:
+              text = f.read()
+
+          def gd_escape(val: str) -> str:
+              return val.replace("\\", "\\\\").replace('"', '\\"')
+
+          def replace_key(content: str, key: str, value: str) -> str:
+              pattern = rf'^{re.escape(key)}=".*"$'
+              replacement = f'{key}="{gd_escape(value)}"'
+              new_content, count = re.subn(pattern, lambda _: replacement, content, count=1, flags=re.MULTILINE)
+              if count != 1:
+                  raise SystemExit(f"Expected to replace {key} once, replaced {count}")
+              return new_content
+
+          ks_b64 = os.environ.get("ANDROID_KEYSTORE_BASE64", "")
+          ks_user = os.environ.get("ANDROID_KEYSTORE_USER", "")
+          ks_pass = os.environ.get("ANDROID_KEYSTORE_PASSWORD", "")
+
+          if ks_b64 and ks_user and ks_pass:
+              ks_path = os.path.join(os.environ["RUNNER_TEMP"], "release.keystore")
+              with open(ks_path, "wb") as kf:
+                  kf.write(base64.b64decode(ks_b64))
+              os.chmod(ks_path, 0o600)
+              text = replace_key(text, "keystore/release", ks_path)
+              text = replace_key(text, "keystore/release_user", ks_user)
+              text = replace_key(text, "keystore/release_password", ks_pass)
+              export_flag = "--export"
+              print("Configured Android release keystore from secrets.")
+          else:
+              export_flag = "--export-debug"
+              print("Android release secrets not available; falling back to --export-debug.")
+
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_f:
+              env_f.write(f"ANDROID_EXPORT_FLAG={export_flag}\n")
+
+          release_tag = os.environ.get("RELEASE_TAG", "")
+          if release_tag:
+              tag_version = release_tag[1:] if release_tag.startswith("v") else release_tag
+              text = replace_key(text, "version/name", tag_version)
+              print(f"Updated Android version/name to {tag_version}")
+
+          with open(preset_path, "w", encoding="utf-8") as f:
+              f.write(text)
+          PY
+
+      - name: Import project resources
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 120 "$GODOT_BIN" --path . --editor --quit
+          test -d .import
+          STEX_COUNT="$(find .import -name '*.stex' | wc -l)"
+          echo "Generated ${STEX_COUNT} .stex files in .import/"
+          test "$STEX_COUNT" -ge 15
+
+      - name: Export Linux and Android binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf build dist
+          mkdir -p build/linux-x86_64 build/linux-arm64 build/android dist
+          "$GODOT_BIN" --path . --export "Linux/X11" "build/linux-x86_64/OrbPals.x86_64"
+          chmod +x build/linux-x86_64/OrbPals.x86_64
+          "$GODOT_BIN" --path . --export "Linux/X11 arm64" "build/linux-arm64/OrbPals.arm64"
+          chmod +x build/linux-arm64/OrbPals.arm64
+          "$GODOT_BIN" --path . "$ANDROID_EXPORT_FLAG" "Android" "build/android/OrbPals.apk"
+
+          cp build/linux-x86_64/OrbPals.x86_64 dist/
+          cp build/linux-arm64/OrbPals.arm64 dist/
+          cp build/android/OrbPals.apk dist/
+
+      - name: Verify exported binaries and APK signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          FILES=(
+            "dist/OrbPals.x86_64"
+            "dist/OrbPals.arm64"
+            "dist/OrbPals.apk"
+          )
+          for f in "${FILES[@]}"; do
+            test -s "$f"
+            file "$f"
+          done
+
+          for d in \
+            "build/linux-x86_64/OrbPals.x86_64" \
+            "build/linux-arm64/OrbPals.arm64"
+          do
+            MAGIC="$(tail -c 4 "$d")"
+            echo "$d tail magic: $MAGIC"
+            test "$MAGIC" = "GDPC"
+            PCK_COUNT="$(find "$(dirname "$d")" -name '*.pck' | wc -l)"
+            test "$PCK_COUNT" -eq 0
+          done
+
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          echo "Using apksigner: $APKSIGNER"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose dist/OrbPals.apk
+
+      - name: Cleanup keystore and restore export_presets.cfg
+        if: always()
+        shell: bash
+        run: |
+          rm -f "${RUNNER_TEMP}/release.keystore"
+          git checkout -- export_presets.cfg
+
+      - name: Publish Gitea Release
+        if: env.RELEASE_TAG != ''
+        shell: bash
+        env:
+          GITEA_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ASSET_DIR: dist
+          RELEASE_TITLE: ${{ env.RELEASE_TAG }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess, sys, urllib.error, urllib.parse, urllib.request
+          from pathlib import Path
+
+          api = (os.environ.get("GITHUB_API_URL") or (os.environ["GITHUB_SERVER_URL"].rstrip("/") + "/api/v1")).rstrip("/")
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["RELEASE_TAG"]
+          title = os.environ.get("RELEASE_TITLE", tag)
+          token = os.environ["GITEA_TOKEN"]
+          asset_dir = Path(os.environ["ASSET_DIR"])
+
+          def req(method, url, body=None):
+              headers = {"Authorization": f"token {token}", "Accept": "application/json"}
+              data = None
+              if body is not None:
+                  headers["Content-Type"] = "application/json"
+                  data = json.dumps(body).encode("utf-8")
+              r = urllib.request.Request(url, data=data, headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(r) as resp:
+                      raw = resp.read().decode("utf-8")
+                      return resp.status, (json.loads(raw) if raw else None)
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode("utf-8", errors="replace")
+
+          tag_q = urllib.parse.quote(tag, safe="")
+          status, data = req("GET", f"{api}/repos/{repo}/releases/tags/{tag_q}")
+          if status == 404:
+              status, data = req("POST", f"{api}/repos/{repo}/releases", {
+                  "tag_name": tag,
+                  "name": title,
+                  "draft": False,
+                  "prerelease": False,
+              })
+              if status not in (200, 201):
+                  sys.exit(f"Failed to create release {tag}: HTTP {status} {data}")
+          elif status != 200:
+              sys.exit(f"Failed to look up release {tag}: HTTP {status} {data}")
+
+          rel_id = data["id"]
+          status, assets = req("GET", f"{api}/repos/{repo}/releases/{rel_id}/assets")
+          existing = {a["name"]: a["id"] for a in assets} if status == 200 and isinstance(assets, list) else {}
+
+          files = sorted(p for p in asset_dir.iterdir() if p.is_file())
+          if not files:
+              sys.exit(f"No release assets found in {asset_dir}")
+
+          for path in files:
+              if path.name in existing:
+                  del_status, del_body = req("DELETE", f"{api}/repos/{repo}/releases/{rel_id}/assets/{existing[path.name]}")
+                  if del_status not in (200, 204):
+                      sys.exit(f"Failed to delete existing asset {path.name}: HTTP {del_status} {del_body}")
+              name_q = urllib.parse.quote(path.name, safe="")
+              upload_url = f"{api}/repos/{repo}/releases/{rel_id}/assets?name={name_q}"
+              print(f"Uploading {path.name} ({path.stat().st_size} bytes) to release {tag} (id={rel_id})...")
+              subprocess.run(
+                  ["curl", "-fsSL", "-X", "POST", "-H", f"Authorization: token {token}", "-F", f"attachment=@{path}", upload_url],
+                  check=True,
+              )
+          print(f"Published {len(files)} asset(s) to {repo} release {tag}.")
+          PY
